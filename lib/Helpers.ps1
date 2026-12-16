@@ -184,6 +184,45 @@ function Write-SectionEnd {
     }
 }
 
+# ── Paths ────────────────────────────────────────────────────────────────────
+
+function Get-LongPath {
+    <# Expands 8.3 short components (e.g. ADMINI~1) so one folder compares equal however it was spelled. #>
+    param([string]$Path)
+    if (-not $Path -or $Path -notmatch '~') { return $Path }
+    try {
+        $full = [System.IO.Path]::GetFullPath($Path)
+        $root = [System.IO.Path]::GetPathRoot($full)
+        $current = $root
+        foreach ($part in @($full.Substring($root.Length) -split '\\' | Where-Object { $_ })) {
+            $name = $part
+            if ($part -match '~') {
+                $match = Get-ChildItem -LiteralPath $current -Filter $part -Force -ErrorAction Stop | Select-Object -First 1
+                if ($match) { $name = $match.Name }
+            }
+            $current = Join-Path $current $name
+        }
+        return $current
+    } catch {
+        return $Path
+    }
+}
+
+function Get-UniqueDirectory {
+    <# Existing directories from the list, each once (compared by long path, case-insensitively). #>
+    param([string[]]$Paths)
+    $seen = @{}
+    foreach ($p in $Paths) {
+        if (-not $p -or -not (Test-Path -LiteralPath $p -PathType Container)) { continue }
+        $long = (Get-LongPath $p).TrimEnd('\')
+        $id = $long.ToLowerInvariant()
+        if (-not $seen.ContainsKey($id)) {
+            $seen[$id] = $true
+            $long
+        }
+    }
+}
+
 # ── Redaction ────────────────────────────────────────────────────────────────
 
 function Invoke-Redact {

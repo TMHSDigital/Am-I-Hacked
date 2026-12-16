@@ -99,6 +99,16 @@ try {
     $incompleteHtml = Get-Content $incompleteReport -Raw
     Assert-True ($incompleteHtml -match 'data-verdict="INCOMPLETE"' -and $incompleteHtml -notmatch 'appears clean' -and $incompleteHtml -match 'Unit inventory' -and $incompleteHtml -notmatch '<b>boom') "Report with a failed check shows INCOMPLETE and lists the check (escaped)"
 
+    Write-TestHeader "Unique Directories"
+    $udDir = Join-Path $testTempDir "Unique Folder Name"
+    New-Item -ItemType Directory -Path $udDir -Force | Out-Null
+    $udShort = try { (New-Object -ComObject Scripting.FileSystemObject).GetFolder($udDir).ShortPath } catch { $udDir }
+    $udList = @(Get-UniqueDirectory @($udDir, $udDir.ToUpperInvariant(), "$udDir\", $udShort, (Join-Path $testTempDir "missing")))
+    Assert-True ($udList.Count -eq 1 -and $udList[0] -eq $udDir) "Get-UniqueDirectory returns one long path for long, upper-case, trailing-slash and 8.3 spellings" "$($udList -join ' | ') (short: $udShort)"
+    $tempPair = @(Get-UniqueDirectory @($env:TEMP, "$env:LOCALAPPDATA\Temp"))
+    $sameTemp = ((Get-LongPath $env:TEMP).TrimEnd('\') -eq (Get-LongPath "$env:LOCALAPPDATA\Temp").TrimEnd('\'))
+    Assert-True ((-not $sameTemp) -or $tempPair.Count -eq 1) "TEMP and LOCALAPPDATA\Temp are scanned once when they are the same folder" ($tempPair -join " | ")
+
     Write-TestHeader "Progress Bar Bounds"
     $savedTotal = $script:ModuleTotal; $savedIndex = $script:ModuleIndex
     $script:ModuleTotal = 2; $script:ModuleIndex = 0

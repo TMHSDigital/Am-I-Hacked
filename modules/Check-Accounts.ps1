@@ -240,16 +240,12 @@ function Invoke-AccountsChecks {
     try {
         Write-Status "Checking for credential dumping artifacts..."
 
-        $suspiciousDumps = @(
-            "$env:TEMP\*.dmp",
-            "$env:LOCALAPPDATA\Temp\*.dmp",
-            "$env:SystemRoot\Temp\*.dmp",
-            "$env:USERPROFILE\Desktop\*.dmp",
-            "$env:USERPROFILE\Documents\*.dmp"
-        )
+        # TEMP and LOCALAPPDATA\Temp are usually the same folder: scan each folder once
+        $dumpDirs = @(Get-UniqueDirectory @($env:TEMP, "$env:LOCALAPPDATA\Temp", "$env:SystemRoot\Temp", "$env:USERPROFILE\Desktop", "$env:USERPROFILE\Documents"))
+        $artifactDirs = @(Get-UniqueDirectory @($env:TEMP, "$env:LOCALAPPDATA\Temp", "$env:USERPROFILE\Desktop"))
 
-        foreach ($pattern in $suspiciousDumps) {
-            $dumps = Get-ChildItem $pattern -ErrorAction SilentlyContinue
+        foreach ($dumpDir in $dumpDirs) {
+            $dumps = Get-ChildItem -LiteralPath $dumpDir -Filter "*.dmp" -File -Force -ErrorAction SilentlyContinue
             foreach ($dump in $dumps) {
                 if ($dump.Length -gt 10MB) {
                     Add-Finding -Severity "CRITICAL" -Category "Account" `
@@ -268,14 +264,10 @@ function Invoke-AccountsChecks {
             }
         }
 
-        $hiveCopies = @(
-            "$env:TEMP\SAM", "$env:TEMP\SYSTEM", "$env:TEMP\SECURITY",
-            "$env:USERPROFILE\Desktop\SAM", "$env:USERPROFILE\Desktop\SYSTEM",
-            "$env:LOCALAPPDATA\Temp\SAM", "$env:LOCALAPPDATA\Temp\SYSTEM"
-        )
+        $hiveCopies = @(foreach ($d in $artifactDirs) { foreach ($h in @("SAM", "SYSTEM", "SECURITY")) { Join-Path $d $h } })
 
         foreach ($hive in $hiveCopies) {
-            if (Test-Path $hive) {
+            if (Test-Path -LiteralPath $hive -PathType Leaf) {
                 Add-Finding -Severity "CRITICAL" -Category "Account" `
                     -RuleId "AIH-ACCT-HIVE-COPY" -Key "$hive" `
                     -Title "Registry Hive Copy Found: $(Split-Path $hive -Leaf)" `
@@ -286,9 +278,9 @@ function Invoke-AccountsChecks {
             }
         }
 
-        $ntdsLocations = @("$env:TEMP\ntds.dit", "$env:USERPROFILE\Desktop\ntds.dit", "$env:LOCALAPPDATA\Temp\ntds.dit")
+        $ntdsLocations = @(foreach ($d in $artifactDirs) { Join-Path $d "ntds.dit" })
         foreach ($ntds in $ntdsLocations) {
-            if (Test-Path $ntds) {
+            if (Test-Path -LiteralPath $ntds -PathType Leaf) {
                 Add-Finding -Severity "CRITICAL" -Category "Account" `
                     -RuleId "AIH-ACCT-NTDS-COPY" -Key "$ntds" `
                     -Title "NTDS.dit Copy Found" `
