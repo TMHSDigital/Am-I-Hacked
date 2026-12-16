@@ -371,6 +371,17 @@ try {
     Write-TestHeader "Report Search"
     Assert-True ($catHtml -match 'id="finding-search"' -and $catHtml -match 'function applyFilters' -and $catHtml -match 'data-search="c1 [^"]*process"' -and $catHtml -match 'data-search="c2 [^"]*&lt;b&gt;custom&lt;/b&gt;"') "The report has a search box, and each finding carries escaped, lower-cased search text (title, rule, key, category)"
 
+    Write-TestHeader "SARIF Rule Descriptors"
+    $sarifCat = ConvertTo-SarifLog -Findings @(
+        [PSCustomObject]@{ Severity = "INFO"; Category = "Process"; Title = "Unsigned/Invalid Process: first.exe"; Description = "d"; RuleId = "AIH-PROC-UNSIGNED"; Key = "a"; MITRE = @() }
+        [PSCustomObject]@{ Severity = "CRITICAL"; Category = "Process"; Title = "Unsigned/Invalid Process: second.exe"; Description = "d"; RuleId = "AIH-PROC-UNSIGNED"; Key = "b"; MITRE = @() }
+        [PSCustomObject]@{ Severity = "CRITICAL"; Category = "Baseline"; Title = "New Local Account: x"; Description = "d"; RuleId = "AIH-BASE-NEW-ACCOUNT"; Key = "x"; MITRE = @() }
+    ) -Version "t"
+    $sRules = @($sarifCat.runs[0].tool.driver.rules)
+    $unsignedRule = $sRules | Where-Object { $_.id -eq "AIH-PROC-UNSIGNED" }
+    $acctRule = $sRules | Where-Object { $_.id -eq "AIH-BASE-NEW-ACCOUNT" }
+    Assert-True ($unsignedRule.shortDescription.text -eq "Unsigned/Invalid Process" -and $acctRule.shortDescription.text -eq "New Local Account" -and $acctRule.defaultConfiguration.level -eq "error") "SARIF rule descriptors come from docs/RULES.md (title, and level when the catalogue fixes the severity)" "$($unsignedRule.shortDescription.text) / $($acctRule.shortDescription.text) / $($acctRule.defaultConfiguration.level)"
+
     Write-TestHeader "IP Helpers"
     Assert-True ((Test-IPInCIDR "8.8.8.8" "0.0.0.0/0") -and (Test-IPInCIDR "20.1.2.3" "20.0.0.0/8") -and -not (Test-IPInCIDR "21.1.2.3" "20.0.0.0/8")) "Test-IPInCIDR handles /0 and /8"
     Assert-True ((Test-IPInCIDR "1.2.3.4" "1.2.3.4/32") -and -not (Test-IPInCIDR "1.2.3.5" "1.2.3.4/32")) "Test-IPInCIDR handles /32"
@@ -1207,6 +1218,7 @@ try {
         $jsonRaw = [System.Text.Encoding]::UTF8.GetString($jsonBytes)
         $hasBom = ($jsonBytes.Length -ge 3 -and $jsonBytes[0] -eq 0xEF -and $jsonBytes[1] -eq 0xBB -and $jsonBytes[2] -eq 0xBF)
         Assert-True (-not $hasBom) "JSON export is UTF-8 without BOM"
+        Assert-True ($results.SchemaVersion -eq 2 -and $results.Verdict -in @("CLEAN", "CAUTION", "SUSPICIOUS", "COMPROMISED", "INCOMPLETE")) "The JSON export carries SchemaVersion and the verdict"
         Assert-True ($jsonRaw -notmatch '\\/Date\(' -and $jsonRaw -match '"ScanTime":\s*"\d{4}-\d{2}-\d{2}T' -and $jsonRaw -match '"Timestamp":\s*"\d{4}-\d{2}-\d{2}T') "JSON export writes dates as ISO 8601 strings"
         $findings = $results.Findings
 
@@ -1591,6 +1603,7 @@ try {
         $recipeSummary = $null
         try { $recipeSummary = (($output -join "`n") -split "---AMIHACKED-SUMMARY-JSON---")[-1].Trim() | ConvertFrom-Json } catch {}
         Assert-True ($null -ne $recipeSummary -and $recipeSummary.verdict -and $null -ne $recipeSummary.critical) "Documented 2>&1 recipe captures and parses the CI summary"
+        Assert-True ($recipeSummary.schemaVersion -eq 2 -and $recipeSummary.exports.html -and $null -eq $recipeSummary.exports.json) "The CI summary has a schema version and the paths of the exports it wrote"
 
         Write-TestHeader "NonInteractive Host"
         $hostExe = (Get-Process -Id $PID).Path

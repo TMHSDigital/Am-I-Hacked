@@ -962,6 +962,20 @@ function Generate-HtmlReport {
     Write-Status "HTML report generated: $OutputFile"
 }
 
+function Get-RuleCatalog {
+    <# Rule ID -> @{ Severity; Title } from docs/RULES.md (cached); empty when the file is not available. #>
+    if ($null -ne $script:RuleCatalog) { return $script:RuleCatalog }
+    $script:RuleCatalog = @{}
+    $rulesFile = Join-Path (Split-Path $PSScriptRoot -Parent) "docs\RULES.md"
+    if (Test-Path -LiteralPath $rulesFile) {
+        foreach ($m in [regex]::Matches((Get-Content -LiteralPath $rulesFile -Raw -Encoding UTF8), '(?m)^\| `(AIH-[A-Z0-9-]+)` \| ([A-Za-z]+) \| ([^|]+?) \|')) {
+            $title = ($m.Groups[3].Value -replace ':\s*…\s*$', '' -replace '\s*…\s*$', '').Trim()
+            $script:RuleCatalog[$m.Groups[1].Value] = @{ Severity = $m.Groups[2].Value.ToUpperInvariant(); Title = $title }
+        }
+    }
+    return $script:RuleCatalog
+}
+
 function ConvertTo-SarifLog {
     <#
         Builds a SARIF 2.1.0 log from the findings. Each finding becomes a result with its rule ID,
@@ -974,6 +988,7 @@ function ConvertTo-SarifLog {
     )
 
     $levels = @{ CRITICAL = "error"; WARNING = "warning"; INFO = "note" }
+    $catalog = Get-RuleCatalog
     $rules = [ordered]@{}
     $results = [System.Collections.ArrayList]::new()
 
@@ -981,10 +996,14 @@ function ConvertTo-SarifLog {
         if (-not $f) { continue }
         $ruleId = if ($f.RuleId) { [string]$f.RuleId } else { "CUSTOM-UNKNOWN" }
         if (-not $rules.Contains($ruleId)) {
+            # Rule text and default level come from docs/RULES.md, not from whichever finding came first
+            $entry = $catalog[$ruleId]
+            $ruleTitle = if ($entry) { $entry.Title } else { (($f.Title -split ':')[0]).Trim() }
+            $ruleLevel = if ($entry -and $levels.ContainsKey($entry.Severity)) { $levels[$entry.Severity] } else { $levels[$f.Severity] }
             $rules[$ruleId] = [ordered]@{
                 id                   = $ruleId
-                shortDescription     = @{ text = (($f.Title -split ':')[0]).Trim() }
-                defaultConfiguration = @{ level = $levels[$f.Severity] }
+                shortDescription     = @{ text = $ruleTitle }
+                defaultConfiguration = @{ level = $ruleLevel }
                 properties           = [ordered]@{ category = $f.Category; tags = @($f.MITRE | Where-Object { $_ }) }
             }
         }

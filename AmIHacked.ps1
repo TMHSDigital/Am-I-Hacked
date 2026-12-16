@@ -374,8 +374,11 @@ Write-SectionEnd
 if ($ExportJson) {
     $jsonFile = Join-Path $OutputPath "AmIHacked_$timestamp.json"
     # Dates as ISO 8601 strings and UTF-8 without BOM, so the file is the same on PowerShell 5.1 and 7
+    $exportCounts = Get-SeverityCounts $script:Findings
     $jsonExport = ConvertTo-ExportValue ([ordered]@{
+        SchemaVersion = 2
         Version     = $script:Version
+        Verdict     = (Get-ScanVerdict -Critical $exportCounts.Critical -Warning $exportCounts.Warning -CheckErrorCount $script:CheckErrors.Count).Verdict
         SystemInfo  = $script:SystemInfo
         Findings    = @($script:Findings)
         CheckErrors = @($script:CheckErrors)
@@ -530,6 +533,13 @@ if ($script:NonInteractive) {
         checkErrors = @($script:CheckErrors | ForEach-Object { "$($_.Module)/$($_.Check)" })
         duration   = [math]::Round($duration.TotalSeconds, 1)
         reportPath = Invoke-Redact $reportFile
+        exports    = [ordered]@{
+            html     = if ($reportWritten) { Invoke-Redact $reportFile } else { $null }
+            json     = if ($ExportJson -and $jsonFile -and (Test-Path -LiteralPath $jsonFile -PathType Leaf)) { Invoke-Redact $jsonFile } else { $null }
+            sarif    = if ($ExportSarif -and $sarifFile -and (Test-Path -LiteralPath $sarifFile -PathType Leaf)) { Invoke-Redact $sarifFile } else { $null }
+            baseline = if ($CreateBaseline -and (Test-Path -LiteralPath (Join-Path $OutputPath "baseline_latest.json"))) { Invoke-Redact (Join-Path $OutputPath "baseline_latest.json") } else { $null }
+        }
+        schemaVersion = 2
         version    = $script:Version
     }
     # Success stream, so both `$out = .\AmIHacked.ps1 ... 2>&1` and a child process's stdout capture it

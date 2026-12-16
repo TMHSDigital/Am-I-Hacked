@@ -246,6 +246,7 @@ Unknown module names passed to `-Modules` or `-SkipModules` produce a warning li
 ```
 
 - Exit code reflects findings: **0** = clean, **1** = warnings only, **2** = critical findings detected, **3** = incomplete (a check could not run)
+- The summary carries `schemaVersion` and `exports` (paths of the HTML report and any JSON, SARIF or baseline written). The `-ExportJson` file carries `SchemaVersion` and `Verdict`. The summary uses camelCase keys and the export file PascalCase (the PowerShell object names); fields are only ever added within a schema version.
 
 Sessions started with `powershell.exe -NonInteractive` (or `pwsh -NonInteractive`), and sessions without an interactive desktop such as services, auto-enable CI mode behaviors.
 
