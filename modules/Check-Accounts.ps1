@@ -5,6 +5,37 @@ Category: Security
 Author: Am I Hacked Project
 #>
 
+function Get-LocalAdminMember {
+    <#
+        Members of the local Administrators group (by SID S-1-5-32-544). Get-LocalGroupMember fails outright when
+        a member SID cannot be resolved (common on Entra ID-joined PCs), so fall back to ADSI, which lists every
+        member and keeps unresolved ones by SID. Throws only when both fail.
+    #>
+    try {
+        return @(Get-LocalGroupMember -SID "S-1-5-32-544" -ErrorAction Stop)
+    } catch {
+        Write-Verbose "Get-LocalGroupMember failed ($_); falling back to ADSI"
+    }
+    $groupName = (New-Object Security.Principal.SecurityIdentifier "S-1-5-32-544").Translate([Security.Principal.NTAccount]).Value.Split('\')[-1]
+    $group = [ADSI]"WinNT://$env:COMPUTERNAME/$groupName,group"
+    foreach ($m in @($group.psbase.Invoke("Members"))) {
+        $type = $m.GetType()
+        $sid = $null
+        try { $sid = (New-Object Security.Principal.SecurityIdentifier ($type.InvokeMember("objectSid", "GetProperty", $null, $m, $null)), 0).Value } catch {}
+        $path = "$($type.InvokeMember("ADsPath", "GetProperty", $null, $m, $null))"
+        $name = $path -replace '^WinNT://', '' -replace '/', '\'
+        if ($sid) {
+            try { $name = (New-Object Security.Principal.SecurityIdentifier $sid).Translate([Security.Principal.NTAccount]).Value } catch {}
+        }
+        [PSCustomObject]@{
+            Name            = $name
+            SID             = $sid
+            ObjectClass     = "$($type.InvokeMember("Class", "GetProperty", $null, $m, $null))"
+            PrincipalSource = "Unknown"
+        }
+    }
+}
+
 function Invoke-AccountsChecks {
 
     $maxAgeDays = $script:Config.AccountMaxAgeDays
@@ -92,7 +123,7 @@ function Invoke-AccountsChecks {
 
         try {
             # By SID: the group name is localized, and Microsoft/Entra ID accounts don't match $env:USERNAME
-            $adminGroup = @(Get-LocalGroupMember -SID "S-1-5-32-544" -ErrorAction SilentlyContinue)
+            $adminGroup = @(Get-LocalAdminMember)
             $currentUserSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 
             foreach ($member in $adminGroup) {

@@ -575,6 +575,12 @@ try {
     Assert-True (@($script:Findings | Where-Object { $_.Title -eq 'Hidden Account Detected: zzz-hidden$' }).Count -eq 1) "Account without PasswordLastSet does not stop enumeration (later hidden account reported)"
     Assert-True (@($script:Findings | Where-Object { $_.Title -eq 'No Password Set Date: aaa-test' }).Count -eq 1) "Enabled account without PasswordLastSet gets its own finding"
 
+    Write-TestHeader "Admin Group With Unresolvable SIDs"
+    function Get-LocalGroupMember { throw "An error (1332) occurred while enumerating the group membership." }
+    $adminFallback = @(Get-LocalAdminMember)
+    function Get-LocalGroupMember { }
+    Assert-True (@($adminFallback | Where-Object { "$($_.SID)" -match '-500$' }).Count -eq 1) "When Get-LocalGroupMember fails, Administrators members are still listed (via ADSI)" (($adminFallback | ForEach-Object { "$($_.ObjectClass) $($_.SID)" }) -join ", ")
+
     Write-TestHeader "RDP Logon Query"
     # Mock Get-WinEvent: return RDP events only when the query itself filters LogonType 10.
     function Get-WinEvent {
