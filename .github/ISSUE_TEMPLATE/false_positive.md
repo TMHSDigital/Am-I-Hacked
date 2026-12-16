@@ -7,6 +7,8 @@ assignees: ''
 ---
 
 ## Finding Details
+- **Rule ID**: (shown under the finding in the report, e.g. `AIH-PROC-UNSIGNED`)
+- **Key**: (shown next to the rule ID, e.g. the file path or account; redact personal parts)
 - **Title**: (e.g., "Unsigned/Invalid Process: example.exe")
 - **Severity**: CRITICAL / WARNING / INFO
 - **Category**: Process / Network / Account / FileSystem / DefenseEvasion

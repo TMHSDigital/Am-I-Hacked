@@ -69,11 +69,19 @@ function Invoke-YourModuleNameChecks {
 ```
 
 The test harness:
-1. Creates safe mock IOCs (autorun entries, stealer-pattern files, double-extension files)
-2. Runs `AmIHacked.ps1 -ExportJson -Offline`
-3. Validates that expected findings appear in the JSON output
-4. Validates HTML report structure (CRT toggle, copy buttons, etc.)
-5. Cleans up all artifacts
+1. Runs unit tests against the helpers, report generator and modules (with mocked cmdlets), including the check that every rule ID matches docs/RULES.md
+2. Creates safe mock IOCs (HKCU Run keys, stealer-pattern files, double-extension files, ...)
+3. Runs `AmIHacked.ps1 -ExportJson -ExportSarif -Offline -CreateBaseline -Force -CIMode`, then several smaller scans (CI summary, redaction, baselines, config and output failures)
+4. Validates the JSON, SARIF and HTML report output
+5. Cleans up all artifacts, even when a test fails
+
+Some tests need an elevated (Administrator) PowerShell to see everything; they still run, with fewer findings, without it. The harness runs under both Windows PowerShell 5.1 and PowerShell 7 in CI.
+
+Run the static checks too (CI gates on both):
+
+```powershell
+.\tests\Invoke-StaticChecks.ps1 -Analyzer   # UTF-8 BOM, parse errors, PSScriptAnalyzer (needs the PSScriptAnalyzer module)
+```
 
 Exit code is the number of failed tests (0 = all passed).
 
@@ -118,7 +126,7 @@ If the hook blocks your commit, run `fix-bom.ps1`, re-stage, and commit again.
 
 1. Fork the repo and create a feature branch
 2. Add or modify your module/check
-3. Run `.\tests\Invoke-MockScan.ps1` and ensure all tests pass
+3. Run `.\tests\Invoke-StaticChecks.ps1 -Analyzer` and `.\tests\Invoke-MockScan.ps1` (ideally under both `powershell` and `pwsh`) and ensure everything passes
 4. Submit a PR with:
    - What the check detects
    - False positive considerations

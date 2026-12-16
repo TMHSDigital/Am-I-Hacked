@@ -21,7 +21,7 @@
 
 Out of scope:
 
-- False positives (legitimate software flagged as suspicious) — open a [Detection Request](https://github.com/TMHSDigital/Am-I-Hacked/issues/new?template=detection_request.md) instead
+- False positives (legitimate software flagged as suspicious) — open a [False Positive report](https://github.com/TMHSDigital/Am-I-Hacked/issues/new?template=false_positive.md) instead
 - Issues requiring physical access to the machine being scanned
 - Findings about the user's own environment surfaced by the tool (that's the point)
 

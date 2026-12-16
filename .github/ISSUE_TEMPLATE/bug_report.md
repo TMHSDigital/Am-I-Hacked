@@ -27,6 +27,7 @@ assignees: ''
 - **Running as Admin**: Yes / No
 
 ## Relevant Log Output
+<!-- Run the scan with -Redact (or -CIMode) before copying output: it masks your computer name, user name and profile paths. -->
 ```
 (paste console output or error messages here)
 ```

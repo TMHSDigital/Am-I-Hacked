@@ -53,6 +53,15 @@ cd Am-I-Hacked
 .\AmIHacked.ps1
 ```
 
+Or download the release zip instead of cloning: get `Am-I-Hacked-x.y.z.zip` and its `.sha256` from the [latest release](https://github.com/TMHSDigital/Am-I-Hacked/releases/latest), and check the hash before running anything from it, ideally on another machine:
+
+```powershell
+(Get-FileHash .\Am-I-Hacked-x.y.z.zip -Algorithm SHA256).Hash   # must equal the value in Am-I-Hacked-x.y.z.zip.sha256
+Expand-Archive .\Am-I-Hacked-x.y.z.zip -DestinationPath .      # creates .\Am-I-Hacked-x.y.z
+Get-ChildItem .\Am-I-Hacked-x.y.z -Recurse | Unblock-File
+cd .\Am-I-Hacked-x.y.z
+```
+
 The report opens in your browser when the scan finishes, usually in under a minute. Findings are color-coded by severity, tagged with MITRE ATT&CK technique IDs, and include copy-paste remediation commands.
 
 > [!TIP]
@@ -535,8 +544,17 @@ Am-I-Hacked/
 ├── tests/
 │   ├── Invoke-MockScan.ps1       # Unit tests + mock IOC harness
 │   └── Invoke-StaticChecks.ps1   # BOM, parse, and PSScriptAnalyzer checks
-├── .github/workflows/ci.yml      # CI on Windows PowerShell 5.1 and PowerShell 7
+├── scripts/
+│   └── Build-Release.ps1         # Builds the release zip and its SHA-256
+├── .github/
+│   ├── workflows/ci.yml          # Static checks and harness on Windows PowerShell 5.1 and PowerShell 7
+│   ├── workflows/release.yml     # Publishes a GitHub release for a version tag
+│   ├── dependabot.yml            # Keeps the pinned GitHub Actions current
+│   └── ISSUE_TEMPLATE/           # Bug, detection request and false-positive forms
+├── .githooks/pre-commit          # Blocks .ps1 files without a UTF-8 BOM
+├── assets/                       # README images
 ├── fix-bom.ps1                   # Re-applies UTF-8 BOM to .ps1 files
+├── CHANGELOG.md · CONTRIBUTING.md · SECURITY.md · LICENSE
 └── reports/                      # Generated reports (gitignored)
 ```
 
