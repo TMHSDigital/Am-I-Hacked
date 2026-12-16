@@ -53,6 +53,32 @@ function Get-RunKeyEntry {
     }
 }
 
+# Suspicious command-line shapes shared by the autorun and scheduled-task checks.
+# Contexts: where a rule applies ("Autorun", "Task"). Some shapes are normal in one place and not the other:
+# apps legitimately autorun from AppData, and task actions routinely use %windir%-style variables.
+$script:CommandLineRules = @(
+    @{ Pattern = '\\Temp\\';                                    Severity = "CRITICAL"; Reason = "Runs from a temp folder";              Contexts = @("Autorun", "Task") }
+    @{ Pattern = 'powershell.*-enc|powershell.*-e |-WindowStyle\s+Hidden'; Severity = "CRITICAL"; Reason = "Encoded or hidden PowerShell"; Contexts = @("Autorun", "Task") }
+    @{ Pattern = 'mshta|wscript|cscript|regsvr32|rundll32.*javascript|certutil|bitsadmin'; Severity = "WARNING"; Reason = "Script host or LOLBin"; Contexts = @("Autorun", "Task") }
+    @{ Pattern = '\\AppData\\';                                 Severity = "WARNING";  Reason = "Runs from AppData";                    Contexts = @("Task") }
+    @{ Pattern = '\^|`|%[a-z]';                                   Severity = "WARNING";  Reason = "Possible command-line obfuscation";    Contexts = @("Autorun") }
+)
+
+function Get-CommandLineRisk {
+    <# Severity (INFO when nothing matches), whether anything matched, and the reasons, for an autorun value or a task action. #>
+    param([string]$CommandLine, [ValidateSet("Autorun", "Task")][string]$Context)
+    $severity = "INFO"
+    $reasons = @()
+    foreach ($rule in $script:CommandLineRules) {
+        if ($Context -notin $rule.Contexts) { continue }
+        if ($CommandLine -match $rule.Pattern) {
+            $severity = Get-MaxSeverity $severity $rule.Severity
+            $reasons += $rule.Reason
+        }
+    }
+    return [PSCustomObject]@{ Severity = $severity; Suspicious = ($reasons.Count -gt 0); Reasons = $reasons }
+}
+
 function Get-SeverityCounts {
     <# CRITICAL/WARNING/INFO counts for a list of findings (always arrays, so a single match counts as 1 in PS 5.1). #>
     param([object[]]$Findings)

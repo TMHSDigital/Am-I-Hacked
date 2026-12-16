@@ -386,25 +386,9 @@ function Test-AutorunPersistence {
         $value = $prop.Value
         if (-not $value) { continue }
 
-        $severity = "INFO"
-        $suspicious = $false
-
-        if ($value -match "\\Temp\\" -or $value -match "\\AppData\\Local\\Temp") {
-            $severity = Get-MaxSeverity $severity "CRITICAL"
-            $suspicious = $true
-        }
-        if ($value -match "powershell.*-enc" -or $value -match "powershell.*-e " -or $value -match "-WindowStyle\s+Hidden") {
-            $severity = Get-MaxSeverity $severity "CRITICAL"
-            $suspicious = $true
-        }
-        if ($value -match "mshta|wscript|cscript|regsvr32|rundll32.*javascript") {
-            $severity = Get-MaxSeverity $severity "WARNING"
-            $suspicious = $true
-        }
-        if ($value -match "\^|``|%[a-z]") {
-            $severity = Get-MaxSeverity $severity "WARNING"
-            $suspicious = $true
-        }
+        $risk = Get-CommandLineRisk -CommandLine "$value" -Context Autorun
+        $severity = $risk.Severity
+        $suspicious = $risk.Suspicious
 
         if ($suspicious) {
             Add-Finding -Severity $severity -Category "FileSystem" `
@@ -726,20 +710,9 @@ function Test-ScheduledTask {
                     }
                     if ($isKnownLegit) { continue }
 
-                    if ($execute -match "\\Temp\\" -or $execute -match "\\AppData\\") {
-                        $suspicious = $true
-                        $severity = Get-MaxSeverity $severity "WARNING"
-                    }
-
-                    if ($execute -match "powershell" -and $taskArgs -match "-enc|-e |-WindowStyle\s+Hidden") {
-                        $suspicious = $true
-                        $severity = Get-MaxSeverity $severity "CRITICAL"
-                    }
-
-                    if ($execute -match "mshta|wscript|cscript|certutil|bitsadmin") {
-                        $suspicious = $true
-                        $severity = Get-MaxSeverity $severity "WARNING"
-                    }
+                    $risk = Get-CommandLineRisk -CommandLine "$execute $taskArgs" -Context Task
+                    $suspicious = $risk.Suspicious
+                    $severity = Get-MaxSeverity $severity $risk.Severity
 
                     if ($suspicious) {
                         Add-Finding -Severity $severity -Category "FileSystem" `
