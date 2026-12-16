@@ -110,6 +110,9 @@ function Invoke-NetworkChecks {
 
             $checkedCount = 0
             $maxChecks = [int]$script:Config.AbuseIPDBMaxChecks
+            $abuseFailed = 0
+            $abuseTransportFails = 0
+            $abuseLastError = ""
 
             foreach ($ip in $externalIPs.Keys) {
                 if ($checkedCount -ge $maxChecks) {
@@ -118,14 +121,16 @@ function Invoke-NetworkChecks {
                 }
 
                 try {
+                    # Count the attempt before sending it, so errors also use up the budget
+                    $checkedCount++
                     $response = Invoke-RestMethod -Uri "https://api.abuseipdb.com/api/v2/check" `
                         -Method GET `
                         -Headers @{ Key = $abuseKey; Accept = "application/json" } `
                         -Body @{ ipAddress = $ip; maxAgeInDays = 90 } `
-                        -ErrorAction Stop
+                        -TimeoutSec 15 -ErrorAction Stop
+                    $abuseTransportFails = 0
 
                     $data = $response.data
-                    $checkedCount++
 
                     if ($data.abuseConfidenceScore -ge 50) {
                         $severity = if ($data.abuseConfidenceScore -ge 80) { "CRITICAL" } else { "WARNING" }
@@ -149,10 +154,33 @@ function Invoke-NetworkChecks {
                             -MITRE @("T1071.001")
                     }
                 } catch {
-                    Write-Status "AbuseIPDB lookup failed for ${ip}: $_" -Color Yellow
+                    $status = Get-HttpStatusCode $_
+                    $abuseFailed++
+                    if ($status -in @(401, 403)) {
+                        $abuseLastError = "HTTP $status (API key rejected)"
+                        Write-Status "AbuseIPDB rejected the API key (HTTP $status). Check 'AbuseIPDBKey' in config.json. Remaining IPs skipped." -Color Yellow
+                        break
+                    } elseif ($status -eq 429) {
+                        $abuseLastError = "HTTP 429 (quota or rate limit)"
+                        Write-Status "AbuseIPDB quota or rate limit exceeded (HTTP 429). Remaining IPs skipped." -Color Yellow
+                        break
+                    }
+                    $abuseLastError = if ($status) { "HTTP $status" } else { $_.Exception.Message }
+                    Write-Status "AbuseIPDB lookup failed for ${ip}: $abuseLastError" -Color Yellow
+                    if (-not $status -and ++$abuseTransportFails -ge 3) {
+                        Write-Status "AbuseIPDB is unreachable (3 failures in a row). Remaining IPs skipped." -Color Yellow
+                        break
+                    }
                 }
             }
             Write-Status "Checked $checkedCount IPs against AbuseIPDB."
+            if ($abuseFailed -gt 0) {
+                Add-Finding -Severity "INFO" -Category "Network" -RuleId "AIH-NET-INTEL-LOOKUP-FAILED" -Key "AbuseIPDB" `
+                    -Title "AbuseIPDB Lookups Failed" `
+                    -Description "$abuseFailed AbuseIPDB lookup(s) failed and later IPs may not have been checked (last error: $abuseLastError). AbuseIPDB results are incomplete for this scan." `
+                    -Remediation "Check 'AbuseIPDBKey' in config.json and network access to AbuseIPDB, then re-run the scan." `
+                    -Details @{ Service = "AbuseIPDB"; Failed = $abuseFailed; Items = $externalIPs.Count; LastError = $abuseLastError }
+            }
         } elseif ($script:OfflineMode -and $externalIPs.Count -gt 0) {
             Add-Finding -Severity "INFO" -Category "Network" `
                 -RuleId "AIH-NET-INTEL-SKIPPED-OFFLINE" `

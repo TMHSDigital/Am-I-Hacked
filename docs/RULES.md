@@ -43,6 +43,7 @@ This file is checked by `tests/Invoke-MockScan.ps1`: every rule ID in the code m
 | `AIH-NET-UNCOMMON-REMOTE-PORT` | WARNING | Connection on Uncommon Port: … → …:… | process\|IP:port |
 | `AIH-NET-MALICIOUS-IP` | varies | Known Malicious IP: … (Abuse Score: …%) | remote IP |
 | `AIH-NET-INTEL-SKIPPED-OFFLINE` | INFO | Threat Intel Skipped (Offline Mode) | — |
+| `AIH-NET-INTEL-LOOKUP-FAILED` | INFO | AbuseIPDB Lookups Failed | service name |
 | `AIH-NET-INTEL-SKIPPED-NO-KEY` | INFO | Threat Intel Skipped (No API Key) | — |
 | `AIH-NET-UNUSUAL-LISTENER` | varies | Unusual Listening Port: … (…) | port\|process |
 | `AIH-NET-REMOTE-ACCESS-LISTENER` | WARNING / INFO | WinRM Listener Active: port 5985/5986, SSH Listener Active | port |
@@ -139,6 +140,7 @@ This file is checked by `tests/Invoke-MockScan.ps1`: every rule ID in the code m
 |---|---|---|---|
 | `AIH-FS-VT-DETECTION` | varies | VirusTotal Detection: … (… engines) | file path |
 | `AIH-FS-VT-UNKNOWN` | INFO | Unknown to VirusTotal: … | file path |
+| `AIH-FS-VT-LOOKUP-FAILED` | INFO | VirusTotal Lookups Failed | service name |
 
 ## Baseline
 

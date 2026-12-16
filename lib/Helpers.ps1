@@ -850,6 +850,8 @@ function Invoke-VirusTotalLookups {
     #>
     param([object[]]$Files, [string]$ApiKey, [int]$MaxLookups)
     $checked = 0
+    $failed = 0
+    $lastError = ""
 
     foreach ($file in $Files) {
         if ($checked -ge $MaxLookups) {
@@ -865,7 +867,7 @@ function Invoke-VirusTotalLookups {
             $checked++
             $vtResponse = Invoke-RestMethod -Uri "https://www.virustotal.com/api/v3/files/$hash" `
                 -Headers @{ "x-apikey" = $ApiKey } `
-                -Method GET -ErrorAction Stop
+                -Method GET -TimeoutSec 15 -ErrorAction Stop
 
             $stats = $vtResponse.data.attributes.last_analysis_stats
             $detections = $stats.malicious + $stats.suspicious
@@ -900,16 +902,28 @@ function Invoke-VirusTotalLookups {
                     -Details @{ Path = $file.FullName }
             } elseif ($status -in @(401, 403)) {
                 Write-Status "VirusTotal rejected the API key (HTTP $status). Check 'VirusTotalAPIKey' in config.json. Remaining files skipped." -Color Yellow
+                $failed++; $lastError = "HTTP $status (API key rejected)"
                 break
             } elseif ($status -eq 429) {
                 Write-Status "VirusTotal quota or rate limit exceeded (HTTP 429). Remaining files skipped." -Color Yellow
+                $failed++; $lastError = "HTTP 429 (quota or rate limit)"
                 break
             } else {
-                Write-Status "VirusTotal lookup failed for $($file.Name): $(if ($status) { "HTTP $status" } else { $_.Exception.Message })" -Color Yellow
+                $failed++
+                $lastError = if ($status) { "HTTP $status" } else { $_.Exception.Message }
+                Write-Status "VirusTotal lookup failed for $($file.Name): $lastError" -Color Yellow
             }
         }
     }
+    if ($failed -gt 0) {
+        Add-Finding -Severity "INFO" -Category "FileSystem" -RuleId "AIH-FS-VT-LOOKUP-FAILED" -Key "VirusTotal" `
+            -Title "VirusTotal Lookups Failed" `
+            -Description "$failed VirusTotal lookup(s) failed and later files may not have been checked (last error: $lastError). VirusTotal results are incomplete for this scan." `
+            -Remediation "Check 'VirusTotalAPIKey' in config.json and network access to VirusTotal, then re-run the scan." `
+            -Details @{ Service = "VirusTotal"; Failed = $failed; Items = @($Files).Count; LastError = $lastError }
+    }
 }
+
 
 function Get-PowerShellProfileCandidates {
     <#

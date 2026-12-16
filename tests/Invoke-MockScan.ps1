@@ -310,7 +310,7 @@ try {
 
     Write-TestHeader "VirusTotal Lookup Limits"
     $vtFiles = foreach ($i in 1..6) { $vf = Join-Path $testTempDir "vt$i.bin"; "vt sample $i" | Set-Content $vf; Get-Item $vf }
-    function Invoke-RestMethod { $script:VTCalls++; throw "mock HTTP error" }
+    function Invoke-RestMethod { [CmdletBinding()] param($Uri, $Headers, $Method, $Body, [int]$TimeoutSec) $script:VTCalls++; $script:VTTimeout = $TimeoutSec; throw "mock HTTP error" }
     function Get-HttpStatusCode { param($ErrorRecord) $script:MockHttpStatus }
     $script:Findings = [System.Collections.ArrayList]::new()
     $script:VTCalls = 0; $script:MockHttpStatus = 404
@@ -321,6 +321,12 @@ try {
         $vtOut = Invoke-VirusTotalLookups -Files $vtFiles -ApiKey "x" -MaxLookups 4 *>&1 | Out-String
         Assert-True ($script:VTCalls -eq 1 -and $vtOut -match "HTTP $code") "HTTP $code stops VirusTotal lookups with a visible status line" "$($script:VTCalls) requests"
     }
+    Assert-True ($script:VTTimeout -gt 0 -and $script:VTTimeout -le 30) "VirusTotal requests set a short timeout" "TimeoutSec=$($script:VTTimeout)"
+    $script:Findings = [System.Collections.ArrayList]::new()
+    $script:VTCalls = 0; $script:MockHttpStatus = $null
+    Invoke-VirusTotalLookups -Files $vtFiles -ApiKey "x" -MaxLookups 4 *> $null
+    $vtFail = @($script:Findings | Where-Object { $_.RuleId -eq "AIH-FS-VT-LOOKUP-FAILED" })
+    Assert-True ($vtFail.Count -eq 1 -and $vtFail[0].Details.Failed -eq 4) "Failed VirusTotal lookups are recorded as one INFO finding" "$($vtFail.Count) findings"
     Remove-Item Function:\Invoke-RestMethod, Function:\Get-HttpStatusCode
     . "$repoRoot\lib\Helpers.ps1"
 
@@ -980,6 +986,43 @@ try {
         }
         Assert-True ($offlineCalls -eq 0) "-Offline sends no reverse-DNS queries" "$offlineCalls calls"
         Assert-True ($dnsProbe.Calls -eq 1 -and $dnsProbe.Quick) "Online reverse DNS uses a quick timeout" "$($dnsProbe.Calls) calls, quick=$($dnsProbe.Quick)"
+
+        Write-TestHeader "AbuseIPDB Failures"
+        $abuseCfg = Join-Path $testTempDir "abuse_config.json"
+        '{ "AbuseIPDBKey": "test-key", "AbuseIPDBMaxChecks": 10 }' | Set-Content $abuseCfg -Encoding UTF8
+        $abuseProbe = @{ Calls = 0; Status = $null; Timeout = 0 }
+        function Get-NetTCPConnection {
+            [CmdletBinding()] param([string]$State)
+            if ($State) { return }
+            1..6 | ForEach-Object { [PSCustomObject]@{ State = "Established"; RemoteAddress = "203.0.113.$_"; RemotePort = 443; LocalAddress = "10.0.0.2"; LocalPort = 50000 + $_; OwningProcess = $PID } }
+        }
+        # The scan dot-sources its own Get-HttpStatusCode, so the mock error carries the status the way a real response does
+        function Invoke-RestMethod {
+            [CmdletBinding()] param($Uri, $Headers, $Method, $Body, [int]$TimeoutSec)
+            $abuseProbe.Calls++; $abuseProbe.Timeout = $TimeoutSec
+            $ex = [System.Exception]::new("mock HTTP error")
+            if ($abuseProbe.Status) { Add-Member -InputObject $ex -NotePropertyName Response -NotePropertyValue ([PSCustomObject]@{ StatusCode = $abuseProbe.Status }) }
+            throw $ex
+        }
+        $abuseDir = Join-Path $testTempDir "reports_abuse"
+        New-Item -ItemType Directory -Path $abuseDir -Force | Out-Null
+        $abuseResults = @{}
+        try {
+            foreach ($case in @(@{ Name = "401"; Status = 401; Expect = 1 }, @{ Name = "429"; Status = 429; Expect = 1 }, @{ Name = "unreachable"; Status = $null; Expect = 3 })) {
+                $abuseProbe.Calls = 0; $abuseProbe.Status = $case.Status
+                Get-ChildItem $abuseDir -Filter "*.json" | Remove-Item -Force
+                & "$repoRoot\AmIHacked.ps1" -OutputPath $abuseDir -ConfigPath $abuseCfg -CIMode -ExportJson -Modules Network -SkipModules Baseline *>&1 | Out-Null
+                $aj = Get-ChildItem $abuseDir -Filter "AmIHacked_*.json" | Select-Object -First 1
+                $af = if ($aj) { @((Get-Content $aj.FullName -Raw | ConvertFrom-Json).Findings | Where-Object { $_.RuleId -eq "AIH-NET-INTEL-LOOKUP-FAILED" }) } else { @() }
+                $abuseResults[$case.Name] = ($abuseProbe.Calls -eq $case.Expect -and @($af).Count -eq 1)
+                if (-not $abuseResults[$case.Name]) { Write-Host "    $($case.Name): $($abuseProbe.Calls) calls, $(@($af).Count) failure findings" }
+            }
+        } finally {
+            Remove-Item Function:\Get-NetTCPConnection, Function:\Invoke-RestMethod
+        }
+        Assert-True ($abuseResults["401"] -and $abuseResults["429"]) "HTTP 401 and 429 stop AbuseIPDB lookups after one request and are reported"
+        Assert-True ($abuseResults["unreachable"]) "An unreachable AbuseIPDB stops after 3 failed requests and is reported"
+        Assert-True ($abuseProbe.Timeout -gt 0 -and $abuseProbe.Timeout -le 30) "AbuseIPDB requests set a short timeout" "TimeoutSec=$($abuseProbe.Timeout)"
 
         Write-TestHeader "Check Error Isolation"
         $isoDir = Join-Path $testTempDir "reports_iso"
