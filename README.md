@@ -372,6 +372,7 @@ Suppressed findings are dropped before they're printed or stored. The count stil
 | `KnownDNSServers` | `string[]` | DNS servers considered legitimate (Google, Cloudflare, etc.) |
 | `AbuseIPDBMaxChecks` | `int` | Max IPs to check against AbuseIPDB per scan (default: 30) |
 | `MaxVTLookups` | `int` | Max file hashes to check against VirusTotal per scan (default: 4) |
+| `CimTimeoutSeconds` | `int` | Seconds before a WMI/CIM query gives up and the check is reported as failed (default: 60) |
 | `AccountMaxAgeDays` | `int` | Flag accounts created within N days |
 | `FileSystemMaxAgeDays` | `int` | Flag recently modified system executables |
 | `MaxEventLogEntries` | `int` | Max events to scan per log |

@@ -168,6 +168,12 @@ if (Test-Path $ConfigPath) {
     }
 }
 
+# Every CIM query in this run (orchestrator, helpers and modules) gives up after CimTimeoutSeconds
+$cimTimeout = 0
+if (-not [int]::TryParse("$($script:Config.CimTimeoutSeconds)", [ref]$cimTimeout) -or $cimTimeout -le 0) { $cimTimeout = 60 }
+$PSDefaultParameterValues = $PSDefaultParameterValues.Clone()   # script-local copy, so the caller's session is not changed
+$PSDefaultParameterValues["Get-CimInstance:OperationTimeoutSec"] = $cimTimeout
+
 # ── Admin Check ──────────────────────────────────────────────────────────────
 
 $isAdmin = ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(

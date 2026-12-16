@@ -583,6 +583,9 @@ function Get-DefaultConfig {
 
         MaxVTLookups = 4
 
+        # Seconds before a CIM/WMI query gives up (a broken or hung WMI repository otherwise stalls the scan)
+        CimTimeoutSeconds = 60
+
         Suppressions = @()
     }
 }

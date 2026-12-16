@@ -937,9 +937,11 @@ try {
         Write-TestHeader "Failed Inventory Query Is Not Clean"
         $failDir = Join-Path $testTempDir "reports_fail"
         New-Item -ItemType Directory -Path $failDir -Force | Out-Null
+        $cimProbe = @{ Timeout = $null }
         function Get-CimInstance {
             [CmdletBinding()]
-            param([Parameter(Position = 0)][string]$ClassName, [string]$Namespace = "root\cimv2")
+            param([Parameter(Position = 0)][string]$ClassName, [string]$Namespace = "root\cimv2", [int]$OperationTimeoutSec)
+            $cimProbe.Timeout = $OperationTimeoutSec   # a hashtable from the harness scope ($script: would be the scan's scope)
             if ($ClassName -in @("Win32_Process", "Win32_Service")) { throw "mock WMI failure" }
             CimCmdlets\Get-CimInstance -Namespace $Namespace -ClassName $ClassName
         }
@@ -953,6 +955,7 @@ try {
         try { $failSummary = (($failOut -join "`n") -split "---AMIHACKED-SUMMARY-JSON---")[-1].Trim() | ConvertFrom-Json } catch {}
         Assert-True ($failSummary.verdict -eq "INCOMPLETE" -and $failExit -eq 3 -and $failSummary.incomplete -and @($failSummary.checkErrors) -contains "Processes/Process inventory") "A failed process inventory query gives verdict INCOMPLETE and exit code 3" "verdict=$($failSummary.verdict) exit=$failExit errors=$(@($failSummary.checkErrors) -join ',')"
         Assert-True (($failOut -join "`n") -notmatch "System appears clean") "An incomplete scan never prints 'System appears clean'"
+        Assert-True ($cimProbe.Timeout -eq 60) "CIM queries get the CimTimeoutSeconds operation timeout (default 60)" "saw $($cimProbe.Timeout)"
 
         Write-TestHeader "Check Error Isolation"
         $isoDir = Join-Path $testTempDir "reports_iso"
