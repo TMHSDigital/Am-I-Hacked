@@ -991,6 +991,19 @@ try {
             Assert-True ($wowOut -match "relaunching under 64-bit PowerShell" -and $wowOut -match "---AMIHACKED-SUMMARY-JSON---") "A scan started from 32-bit PowerShell relaunches under 64-bit and completes"
         }
 
+        Write-TestHeader "Unwritable Output"
+        $roDir = Join-Path $testTempDir "reports_readonly"
+        New-Item -ItemType Directory -Path $roDir -Force | Out-Null
+        # A directory where the JSON export file should go makes that write fail
+        foreach ($sec in 0..10) { New-Item -ItemType Directory -Path (Join-Path $roDir ("AmIHacked_{0}.json" -f (Get-Date).AddSeconds($sec).ToString("yyyy-MM-dd_HHmmss"))) -Force | Out-Null }
+        $roOut = & "$repoRoot\AmIHacked.ps1" -OutputPath $roDir -Offline -CIMode -ExportJson -SkipModules Processes,Network,Accounts,FileSystem,DefenseEvasion,Baseline *>&1
+        $roExit = $LASTEXITCODE
+        $roText = $roOut -join "`n"
+        $roSummary = $null
+        try { $roSummary = ($roText -split "---AMIHACKED-SUMMARY-JSON---")[-1].Trim() | ConvertFrom-Json } catch {}
+        Assert-True ($roExit -eq 3 -and @($roSummary.checkErrors) -contains "Output/JSON export" -and $roText -notmatch "JSON export saved") "A JSON export that cannot be written is reported, not announced as saved, and exits 3" "exit=$roExit errors=$(@($roSummary.checkErrors) -join ',')"
+        Assert-True (@(Get-ChildItem $roDir -Filter "*.tmp-*" -Force).Count -eq 0) "A failed write leaves no temporary file behind"
+
         Write-TestHeader "Documented CI Summary Recipe"
         # Exactly the recipe in README.md / CLAUDE.md: 2>&1 capture, split on the delimiter
         $recipeDir = Join-Path $testTempDir "reports_recipe"

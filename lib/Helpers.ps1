@@ -266,6 +266,23 @@ function ConvertTo-ExportValue {
     return "$Value"
 }
 
+function Write-OutputFile {
+    <#
+        Writes UTF-8 text (no BOM) atomically: to a temporary file next to the target, then renamed over it,
+        so a failure never leaves a truncated report, export or baseline. Throws when the write fails.
+    #>
+    param([string]$Path, [string]$Content)
+    if (Test-Path -LiteralPath $Path -PathType Container) { throw "Cannot write '$Path': a folder with that name exists." }
+    $tmp = "$Path.tmp-$PID"
+    try {
+        [System.IO.File]::WriteAllText($tmp, $Content, [System.Text.UTF8Encoding]::new($false))
+        Move-Item -LiteralPath $tmp -Destination $Path -Force -ErrorAction Stop
+    } catch {
+        Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+        throw
+    }
+}
+
 function Read-JsonFile {
     <# Parses a JSON file as UTF-8 (with or without BOM) on every PowerShell version; 5.1 would otherwise read it as ANSI. #>
     param([string]$Path)
@@ -1270,13 +1287,15 @@ function Export-Baseline {
             }
         }
 
-        $baseline | ConvertTo-Json -Depth 5 | Set-Content $FilePath -Encoding UTF8
+        Write-OutputFile -Path $FilePath -Content ($baseline | ConvertTo-Json -Depth 5)
         Write-Status "Baseline snapshot saved to: $FilePath"
         $baselineSha = (Get-FileHash -Path $FilePath -Algorithm SHA256).Hash
         Write-Status "Baseline SHA-256: $baselineSha" -Color Green
         Write-Status "Store this hash (or a copy of the baseline) off this machine, then pass -BaselineHash $baselineSha on later scans." -Color DarkGray
+        return $true
     } catch {
-        Write-Status "Could not export baseline: $_" -Color Yellow
+        Add-CheckError -Module "Output" -Check "Baseline export" -Reason "$_"
+        return $false
     }
 }
 

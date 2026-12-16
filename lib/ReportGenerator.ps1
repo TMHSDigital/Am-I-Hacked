@@ -917,7 +917,7 @@ function Generate-HtmlReport {
 </html>
 "@
 
-    $html | Set-Content $OutputFile -Encoding UTF8
+    Write-OutputFile -Path $OutputFile -Content $html
     Write-Status "HTML report generated: $OutputFile"
 }
 
@@ -1004,5 +1004,5 @@ function Export-SarifReport {
     )
     $log = ConvertTo-SarifLog -Findings $Findings -Version $Version
     # UTF-8 without BOM: some SARIF consumers reject a BOM
-    [System.IO.File]::WriteAllText($OutputFile, ($log | ConvertTo-Json -Depth 12), [System.Text.UTF8Encoding]::new($false))
+    Write-OutputFile -Path $OutputFile -Content ($log | ConvertTo-Json -Depth 12)
 }

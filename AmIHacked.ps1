@@ -331,13 +331,20 @@ $reportFile = Join-Path $OutputPath "AmIHacked_$timestamp.html"
 
 $duration = (Get-Date) - $script:StartTime
 
-Generate-HtmlReport -Findings $script:Findings `
-                    -SystemInfo $script:SystemInfo `
-                    -OutputFile $reportFile `
-                    -Duration $duration `
-                    -Version $script:Version `
-                    -SuppressedCount $script:SuppressedCount `
-                    -CheckErrors @($script:CheckErrors)
+# Output files that could not be written are recorded as check errors: the run then ends INCOMPLETE (exit 3)
+$reportWritten = $false
+try {
+    Generate-HtmlReport -Findings $script:Findings `
+                        -SystemInfo $script:SystemInfo `
+                        -OutputFile $reportFile `
+                        -Duration $duration `
+                        -Version $script:Version `
+                        -SuppressedCount $script:SuppressedCount `
+                        -CheckErrors @($script:CheckErrors)
+    $reportWritten = $true
+} catch {
+    Add-CheckError -Module "Output" -Check "HTML report" -Reason "$_"
+}
 
 Write-SectionEnd
 
@@ -353,21 +360,30 @@ if ($ExportJson) {
         CheckErrors = @($script:CheckErrors)
         Duration    = $duration.TotalSeconds
     })
-    [System.IO.File]::WriteAllText($jsonFile, ($jsonExport | ConvertTo-Json -Depth 8), [System.Text.UTF8Encoding]::new($false))
-    Write-Status "JSON export saved to: $jsonFile" -Color Green
+    try {
+        Write-OutputFile -Path $jsonFile -Content ($jsonExport | ConvertTo-Json -Depth 8)
+        Write-Status "JSON export saved to: $jsonFile" -Color Green
+    } catch {
+        Add-CheckError -Module "Output" -Check "JSON export" -Reason "$_"
+    }
 }
 
 if ($ExportSarif) {
     $sarifFile = Join-Path $OutputPath "AmIHacked_$timestamp.sarif"
-    Export-SarifReport -Findings @($script:Findings) -OutputFile $sarifFile -Version $script:Version
-    Write-Status "SARIF export saved to: $(Invoke-Redact $sarifFile)" -Color Green
+    try {
+        Export-SarifReport -Findings @($script:Findings) -OutputFile $sarifFile -Version $script:Version
+        Write-Status "SARIF export saved to: $(Invoke-Redact $sarifFile)" -Color Green
+    } catch {
+        Add-CheckError -Module "Output" -Check "SARIF export" -Reason "$_"
+    }
 }
 
 # ── Baseline Snapshot (only when explicitly requested) ───────────────────────
 
 if ($CreateBaseline) {
-    Export-Baseline -OutputPath $OutputPath
-    if ($OutputPath -eq (Join-Path $PSScriptRoot "reports")) {
+    if (-not (Export-Baseline -OutputPath $OutputPath)) {
+        Write-Status "Baseline NOT created (see the error above)." -Color Red
+    } elseif ($OutputPath -eq (Join-Path $PSScriptRoot "reports")) {
         Write-Status "Baseline created. Future scans will auto-compare against it." -Color Green
     } else {
         Write-Status "Baseline created. Future scans with -OutputPath '$(Invoke-Redact $OutputPath)' will auto-compare against it (or pass -BaselinePath)." -Color Green
@@ -492,8 +508,18 @@ if ($script:NonInteractive) {
     exit $scanVerdict.ExitCode
 }
 
+if (-not $reportWritten) {
+    Write-Host "  [X] The HTML report could not be written: see the incomplete-scan list above." -ForegroundColor Red
+    exit 3
+}
+if (@($script:CheckErrors | Where-Object { $_.Module -eq "Output" }).Count -gt 0) {
+    Write-Host "  [X] Some output files could not be written: see the incomplete-scan list above." -ForegroundColor Red
+}
+
 try {
     Start-Process $reportFile
 } catch {
     Write-Status "Could not auto-open report. Open the path above manually." -Color Yellow
 }
+
+if (@($script:CheckErrors | Where-Object { $_.Module -eq "Output" }).Count -gt 0) { exit 3 }
