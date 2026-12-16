@@ -298,16 +298,18 @@ function Add-Finding {
     )
 
     if (-not $RuleId) { $RuleId = Get-FallbackRuleId -Category $Category -Title $Title }
+
+    # Suppressions match the real values, so the same config behaves the same with and without -Redact/-CIMode
+    if (Test-FindingSuppressed -Title $Title -RuleId $RuleId -Key $Key -Suppressions $script:Config.Suppressions) {
+        $script:SuppressedCount++
+        return
+    }
+
     $Title       = Invoke-Redact $Title
     $Description = Invoke-Redact $Description
     $Remediation = Invoke-Redact $Remediation
     $Key         = Invoke-Redact $Key
     $Details     = Get-RedactedValue $Details
-
-    if (Test-FindingSuppressed -Title $Title -RuleId $RuleId -Key $Key -Suppressions $script:Config.Suppressions) {
-        $script:SuppressedCount++
-        return
-    }
 
     $finding = [PSCustomObject]@{
         RuleId      = $RuleId

@@ -324,6 +324,17 @@ try {
     $supWrong = @($supCases | Where-Object { (Test-FindingSuppressed -Title $_[0] -RuleId $_[1] -Key $_[2] -Suppressions $sups) -ne $_[3] } | ForEach-Object { "$($_[1]) $($_[2])" })
     Assert-True ($supWrong.Count -eq 0) "Suppressions match by rule, rule + key, and title pattern + rule; key alone suppresses nothing" ($supWrong -join "; ")
 
+    $script:Config = @{ Suppressions = @([PSCustomObject]@{ rule = "AIH-FS-TEMP-FILE"; key = "C:\Users\Jane.Doe\*" }) }
+    $script:Findings = [System.Collections.ArrayList]::new()
+    $script:SuppressedCount = 0
+    $script:RedactMode = $true
+    $script:RedactMap = [ordered]@{ "C:\Users\Jane.Doe" = "C:\Users\REDACTED-USER" }
+    Add-Finding -Severity "WARNING" -Category "FileSystem" -RuleId "AIH-FS-TEMP-FILE" -Key "C:\Users\Jane.Doe\AppData\Local\Temp\a.exe" -Title "Suspicious File in Temp: a.exe" -Description "d" *> $null
+    $script:RedactMode = $false
+    $script:RedactMap = @{}
+    Assert-True ($script:Findings.Count -eq 0 -and $script:SuppressedCount -eq 1) "A suppression written against the real path still applies under -Redact"
+    $script:SuppressedCount = 0
+
     $script:Config = @{ Suppressions = @() }
     $script:Findings = [System.Collections.ArrayList]::new()
     $script:RedactMode = $true
