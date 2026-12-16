@@ -48,7 +48,19 @@ function Invoke-DefenseEvasionChecks {
         Write-Status "Checking for cleared event logs..."
 
         try {
-            $logClears = Get-WinEvent -FilterHashtable @{ LogName='Security'; Id=1102 } -MaxEvents 10 -ErrorAction SilentlyContinue
+            # A stopped Event Log service means nothing is being recorded (and earlier clears may be unreadable)
+            $eventLogSvc = Get-Service -Name EventLog -ErrorAction SilentlyContinue
+            if ($eventLogSvc -and "$($eventLogSvc.Status)" -ne "Running") {
+                Add-Finding -Severity "CRITICAL" -Category "DefenseEvasion" `
+                    -RuleId "AIH-DE-EVENTLOG-SERVICE-STOPPED" -Key "EventLog" `
+                    -Title "Windows Event Log Service Not Running" `
+                    -Description "The Windows Event Log service is $($eventLogSvc.Status). While it is stopped, Windows records no events, and log clearing or other activity cannot be seen." `
+                    -Remediation "Start-Service EventLog, then investigate why it was stopped (System log around that time, recently installed software)." `
+                    -MITRE @("T1562.002")
+            }
+
+            # -LogName/-FilterXPath via Get-WinEventOrEmpty: an unreadable log throws (and is recorded) instead of reading as "never cleared"
+            $logClears = Get-WinEventOrEmpty -LogName 'Security' -FilterXPath '*[System[EventID=1102]]' -MaxEvents 10
             if ($logClears) {
                 foreach ($evt in $logClears) {
                     $daysAgo = ((Get-Date) - $evt.TimeCreated).TotalDays
@@ -69,7 +81,7 @@ function Invoke-DefenseEvasionChecks {
                 }
             }
 
-            $sysLogClears = Get-WinEvent -FilterHashtable @{ LogName='System'; Id=104 } -MaxEvents 10 -ErrorAction SilentlyContinue
+            $sysLogClears = Get-WinEventOrEmpty -LogName 'System' -FilterXPath '*[System[EventID=104]]' -MaxEvents 10
             if ($sysLogClears) {
                 foreach ($evt in $sysLogClears) {
                     $clearInfo = ConvertFrom-LogClearedXml $evt.ToXml()
@@ -207,7 +219,33 @@ function Invoke-DefenseEvasionChecks {
         Write-Status "Checking Defender real-time protection..."
 
         try {
-            $mpStatus = Get-MpComputerStatus -ErrorAction SilentlyContinue
+            $mpStatus = $null
+            $mpError = $null
+            try { $mpStatus = Get-MpComputerStatus -ErrorAction Stop } catch { $mpError = $_ }
+            if (-not $mpStatus) {
+                # Defender could not be queried: stopping or breaking it is a common first step, so this is reported, not skipped
+                $otherAV = @(Get-ActiveThirdPartyAV)
+                $defSvc = Get-Service -Name WinDefend -ErrorAction SilentlyContinue
+                $reason = if ($mpError) { "$($mpError.Exception.Message)" } else { "no status returned" }
+                if ($defSvc -and "$($defSvc.Status)" -ne "Running" -and $otherAV.Count -eq 0) {
+                    Add-Finding -Severity "CRITICAL" -Category "DefenseEvasion" `
+                        -RuleId "AIH-DE-DEFENDER-SERVICE-STOPPED" -Key "WinDefend" `
+                        -Title "Microsoft Defender Service Not Running" `
+                        -Description "The Microsoft Defender Antivirus service (WinDefend) is $($defSvc.Status) and no other antivirus is registered with Windows Security Center, so this system has no active antivirus protection." `
+                        -Remediation "Start the service (Start-Service WinDefend) or re-enable Defender in Windows Security, then investigate how it was stopped." `
+                        -Details @{ ServiceStatus = "$($defSvc.Status)"; StartType = "$($defSvc.StartType)"; Error = $reason } `
+                        -MITRE @("T1562.001")
+                } else {
+                    $sev = if ($otherAV.Count -gt 0) { "INFO" } else { "WARNING" }
+                    Add-Finding -Severity $sev -Category "DefenseEvasion" `
+                        -RuleId "AIH-DE-DEFENDER-UNQUERYABLE" -Key "Defender" `
+                        -Title "Defender Status Could Not Be Read" `
+                        -Description "Get-MpComputerStatus failed ($reason), so real-time protection, engine state and signature age could not be checked.$(if ($otherAV.Count -gt 0) { " Another antivirus is registered and enabled: $($otherAV -join ', ')." } else { ' No other antivirus is registered with Windows Security Center.' })" `
+                        -Remediation "Check Windows Security > Virus & threat protection. Re-run the scan as Administrator; if Defender still cannot be queried, investigate whether it was disabled or tampered with." `
+                        -Details @{ Error = $reason; WinDefend = $(if ($defSvc) { "$($defSvc.Status)" } else { "not installed" }); OtherAV = $otherAV } `
+                        -MITRE @("T1562.001")
+                }
+            }
             $otherAV = @()
             if ($mpStatus) {
                 $runningMode = "$($mpStatus.AMRunningMode)"
@@ -396,6 +434,8 @@ function Invoke-DefenseEvasionChecks {
             )
 
             $trustedRoots = Get-TrustedRootThumbprints
+            $partOfDomain = $false
+            try { $partOfDomain = [bool](Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).PartOfDomain } catch { Write-Verbose "Domain membership unknown: $_" }
             if (-not $trustedRoots.FromCtl) {
                 Write-Status "Microsoft trusted root list (authroot CTL) not cached; falling back to CA name matching." -Color DarkGray
             }
@@ -406,7 +446,36 @@ function Invoke-DefenseEvasionChecks {
             $rootCerts = @($rootStore.Certificates)
             $rootStore.Close()
 
+            # Roots a user (or user-level software) added to their own store: HKCU, never trusted by the machine allow-list
+            $userRootIds = @(Get-ChildItem "HKCU:\Software\Microsoft\SystemCertificates\Root\Certificates" -ErrorAction SilentlyContinue | ForEach-Object { $_.PSChildName.ToUpperInvariant() })
+            if ($userRootIds.Count -gt 0) {
+                $userStore = New-Object System.Security.Cryptography.X509Certificates.X509Store("Root", "CurrentUser")
+                $userStore.Open("ReadOnly")
+                foreach ($ucert in @($userStore.Certificates | Where-Object { $_.Thumbprint -in $userRootIds })) {
+                    if ($trustedRoots.Thumbprints.ContainsKey($ucert.Thumbprint)) { continue }
+                    Add-Finding -Severity "WARNING" -Category "DefenseEvasion" `
+                        -RuleId "AIH-DE-UNKNOWN-USER-ROOT-CA" -Key "$($ucert.Thumbprint)" `
+                        -Title "Root CA in User Store: $(Get-CertDisplayName $ucert.Subject)" `
+                        -Description "Root certificate '$($ucert.Subject)' was added to the current user's trusted root store and is not a Windows-distributed root. Every HTTPS site this user visits can be impersonated by whoever holds its private key." `
+                        -Remediation "Review it in certmgr.msc (Trusted Root Certification Authorities). If unexpected, remove it: certutil -user -delstore Root $($ucert.Thumbprint)" `
+                        -Details @{ Subject = $ucert.Subject; Thumbprint = $ucert.Thumbprint; Issuer = $ucert.Issuer; NotAfter = $ucert.NotAfter } `
+                        -MITRE @("T1553.004")
+                }
+                $userStore.Close()
+            }
+
             foreach ($cert in $rootCerts) {
+                # Roots deployed through policy are reported, not trusted: an attacker with admin rights can write those keys too
+                if ($trustedRoots.PolicyThumbprints.ContainsKey($cert.Thumbprint)) {
+                    Add-Finding -Severity $(if ($partOfDomain) { "INFO" } else { "WARNING" }) -Category "DefenseEvasion" `
+                        -RuleId "AIH-DE-POLICY-ROOT-CA" -Key "$($cert.Thumbprint)" `
+                        -Title "Root CA Deployed by Policy: $(Get-CertDisplayName $cert.Subject)" `
+                        -Description "Root certificate '$($cert.Subject)' is installed through the Group Policy or enterprise certificate store.$(if ($partOfDomain) { ' This machine is domain-joined, so a corporate root is expected; confirm it belongs to your organisation.' } else { ' This machine is not domain-joined, so a policy-deployed root is unusual.' })" `
+                        -Remediation "Review the certificate in certlm.msc (Trusted Root Certification Authorities, Group Policy and Enterprise stores). If it is not your organisation's, remove it and investigate how it was added." `
+                        -Details @{ Subject = $cert.Subject; Thumbprint = $cert.Thumbprint; Issuer = $cert.Issuer; NotAfter = $cert.NotAfter; DomainJoined = $partOfDomain } `
+                        -MITRE @("T1553.004")
+                    continue
+                }
                 $isKnown = $trustedRoots.Thumbprints.ContainsKey($cert.Thumbprint)
                 if (-not $isKnown -and -not $trustedRoots.FromCtl) {
                     $subjectOrFriendly = if ($cert.Subject) { $cert.Subject } else { $cert.FriendlyName }

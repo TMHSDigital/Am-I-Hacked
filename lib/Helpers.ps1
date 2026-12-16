@@ -1341,7 +1341,7 @@ function Get-TrustedRootThumbprints {
         - the Microsoft Trusted Root Program list cached in the authroot CTL (AuthRoot\AutoUpdate\EncodedCtl);
           SHA-1 subject identifiers appear in it as 20-byte OCTET STRINGs (04 14 ...)
         - the LocalMachine\AuthRoot store
-        - Group Policy / enterprise roots
+        - Group Policy / enterprise roots (in PolicyThumbprints, kept apart from the trusted set)
         - legacy Windows roots that are not in the CTL
         FromCtl is false when the CTL is not cached, so callers can fall back to a coarser check.
     #>
@@ -1376,12 +1376,14 @@ function Get-TrustedRootThumbprints {
         Write-Verbose "Could not read AuthRoot store: $_"
     }
 
+    # Policy/enterprise roots are returned separately: they are reported rather than trusted
+    $policy = @{}
     foreach ($gpoPath in @('HKLM:\SOFTWARE\Policies\Microsoft\SystemCertificates\Root\Certificates',
                            'HKLM:\SOFTWARE\Microsoft\EnterpriseCertificates\Root\Certificates')) {
-        Get-ChildItem $gpoPath -ErrorAction SilentlyContinue | ForEach-Object { $set[$_.PSChildName.ToUpperInvariant()] = "Enterprise" }
+        Get-ChildItem $gpoPath -ErrorAction SilentlyContinue | ForEach-Object { $policy[$_.PSChildName.ToUpperInvariant()] = "Enterprise" }
     }
 
-    return [PSCustomObject]@{ Thumbprints = $set; FromCtl = $fromCtl }
+    return [PSCustomObject]@{ Thumbprints = $set; PolicyThumbprints = $policy; FromCtl = $fromCtl }
 }
 
 function Get-CertDisplayName {
@@ -1526,6 +1528,19 @@ function Get-BaselineWmiSubscription {
     } catch { Write-Verbose "WMI subscriptions not readable: $_" }
 }
 
+function Get-BaselineDefenderExclusion {
+    <# Defender exclusion lists, or $null when Get-MpPreference fails or only returns the non-admin placeholder. #>
+    try { $prefs = Get-MpPreference -ErrorAction Stop } catch { return $null }
+    if (-not $prefs) { return $null }
+    $raw = @($prefs.ExclusionPath) + @($prefs.ExclusionProcess) + @($prefs.ExclusionExtension)
+    if (@($raw | Where-Object { "$_" -match '^N/A:' }).Count -gt 0) { return $null }
+    return @{
+        Paths      = @(Select-MpExclusion $prefs.ExclusionPath)
+        Processes  = @(Select-MpExclusion $prefs.ExclusionProcess)
+        Extensions = @(Select-MpExclusion $prefs.ExclusionExtension)
+    }
+}
+
 function Get-BaselineSnapshot {
     <# The current system state a baseline records; Export-Baseline writes it and Compare-Baseline diffs against it. #>
     return @{
@@ -1558,11 +1573,8 @@ function Get-BaselineSnapshot {
             }
         )
 
-        DefenderExclusions = @{
-            Paths      = @(Select-MpExclusion @(try { (Get-MpPreference -ErrorAction SilentlyContinue).ExclusionPath } catch { @() }))
-            Processes  = @(Select-MpExclusion @(try { (Get-MpPreference -ErrorAction SilentlyContinue).ExclusionProcess } catch { @() }))
-            Extensions = @(Select-MpExclusion @(try { (Get-MpPreference -ErrorAction SilentlyContinue).ExclusionExtension } catch { @() }))
-        }
+        # $null when Defender's preferences cannot be read, so a baseline never records "no exclusions" it did not see
+        DefenderExclusions = Get-BaselineDefenderExclusion
 
         AdminGroupMembers = @(Get-BaselineAdminMember)
         StartupItems      = @(Get-BaselineStartupItem)
@@ -1757,7 +1769,9 @@ function Compare-Baseline {
         # Defender exclusions (skipped for older baselines without the key)
         if ($old.PSObject.Properties['DefenderExclusions'] -and $old.DefenderExclusions) {
             $prefs = $current.DefenderExclusions
-            if ($prefs) {
+            if (-not $prefs) {
+                Add-CheckError -Module "Baseline" -Check "Defender exclusions (baseline)" -Reason "Defender preferences could not be read, so new exclusions cannot be detected"
+            } else {
                 $exclusionTypes = @(
                     @{ Type = "Path";      Old = $old.DefenderExclusions.Paths;      Current = $prefs.Paths;      Param = "ExclusionPath" }
                     @{ Type = "Process";   Old = $old.DefenderExclusions.Processes;  Current = $prefs.Processes;  Param = "ExclusionProcess" }

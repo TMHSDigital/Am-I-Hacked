@@ -889,10 +889,19 @@ function Test-DefenderExclusion {
     Write-Status "Checking Windows Defender exclusions..."
 
     try {
-        $prefs = Get-MpPreference -ErrorAction SilentlyContinue
+        $prefs = $null
+        $prefsError = $null
+        try { $prefs = Get-MpPreference -ErrorAction Stop } catch { $prefsError = $_ }
 
         $rawExclusions = @($prefs.ExclusionPath) + @($prefs.ExclusionProcess) + @($prefs.ExclusionExtension)
-        if (@($rawExclusions | Where-Object { "$_" -match '^N/A:' }).Count -gt 0) {
+        if (-not $prefs) {
+            Add-Finding -Severity "WARNING" -Category "FileSystem" `
+                -RuleId "AIH-FS-DEFENDER-EXCLUSIONS-UNQUERYABLE" `
+                -Title "Defender Exclusions Could Not Be Read" `
+                -Description "Get-MpPreference failed ($(if ($prefsError) { $prefsError.Exception.Message } else { 'no result' })), so Defender exclusions could not be checked. This happens when Defender is stopped, removed or tampered with." `
+                -Remediation "Check Windows Security > Virus & threat protection, and re-run the scan as Administrator." `
+                -MITRE @("T1562.001")
+        } elseif (@($rawExclusions | Where-Object { "$_" -match '^N/A:' }).Count -gt 0) {
             Add-Finding -Severity "INFO" -Category "FileSystem" `
                 -RuleId "AIH-FS-DEFENDER-EXCLUSIONS-UNREADABLE" `
                 -Title "Defender Exclusions Not Readable" `

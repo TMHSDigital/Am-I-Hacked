@@ -526,7 +526,7 @@ try {
     $xml104 = '<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><EventID>104</EventID></System><UserData><LogFileCleared xmlns="http://manifests.microsoft.com/win/2004/08/windows/eventlog"><SubjectUserName>alice</SubjectUserName><SubjectDomainName>CONTOSO</SubjectDomainName><Channel>System</Channel><BackupPath></BackupPath></LogFileCleared></UserData></Event>'
     $info104 = ConvertFrom-LogClearedXml $xml104
     Assert-True ($info104.Channel -eq "System" -and $info104.Account -eq "CONTOSO\alice") "Event 104 channel and account are read by name" "Channel=$($info104.Channel) Account=$($info104.Account)"
-    $clearSources = @(Get-ChildItem "$repoRoot\modules" -Filter "Check-*.ps1" | Select-String -Pattern "Id\s*=\s*1102" | Select-Object -ExpandProperty Path -Unique)
+    $clearSources = @(Get-ChildItem "$repoRoot\modules" -Filter "Check-*.ps1" | Select-String -Pattern "EventID=1102\]|Id\s*=\s*1102" | Select-Object -ExpandProperty Path -Unique)
     Assert-True ($clearSources.Count -eq 1) "Event log clears (1102) are detected by exactly one module" "$($clearSources.Count) modules"
 
     Write-TestHeader "Root CA Trust List"
@@ -534,6 +534,7 @@ try {
     $trustedRoots = Get-TrustedRootThumbprints
     $selfSigned = [System.Security.Cryptography.X509Certificates.CertificateRequest]::new("CN=AmIHacked Test Root", [System.Security.Cryptography.RSA]::Create(2048), [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1).CreateSelfSigned([DateTimeOffset]::Now, [DateTimeOffset]::Now.AddDays(1))
     Assert-True (-not $trustedRoots.Thumbprints.ContainsKey($selfSigned.Thumbprint)) "A new self-signed root is not on the trusted root list"
+    Assert-True ($null -ne $trustedRoots.PSObject.Properties["PolicyThumbprints"] -and @($trustedRoots.Thumbprints.Values | Where-Object { $_ -eq "Enterprise" }).Count -eq 0) "Roots deployed by policy are listed separately and are not on the trusted root list"
     if ($trustedRoots.FromCtl) {
         # Microsoft Root Certificate Authority 2011, present in every Windows 10/11 Root store
         Assert-True ($trustedRoots.Thumbprints.ContainsKey("8F43288AD272F3103B6FB1428485EA3014C0BCFE")) "Windows default root is on the trusted root list (authroot CTL)"
@@ -776,6 +777,28 @@ try {
         }
     }
     Remove-Item Function:\Get-MpComputerStatus, Function:\Get-ActiveThirdPartyAV
+    . "$repoRoot\lib\Helpers.ps1"
+
+    Write-TestHeader "Defense Checks Without Their Data Source"
+    function Get-MpComputerStatus { [CmdletBinding()] param() Write-Error "0x800106ba: the service is not running" }
+    function Get-MpPreference { [CmdletBinding()] param() Write-Error "0x800106ba: the service is not running" }
+    function Get-ActiveThirdPartyAV { @() }
+    function Get-WinEvent { [CmdletBinding()] param([hashtable]$FilterHashtable, [string]$LogName, [string]$FilterXPath, [int]$MaxEvents) Write-Error "Attempted to perform an unauthorized operation." }
+    . "$repoRoot\modules\Check-FileSystem.ps1"
+    $script:Findings = [System.Collections.ArrayList]::new()
+    $script:CheckErrors = [System.Collections.ArrayList]::new()
+    try {
+        Invoke-DefenseEvasionChecks *> $null
+        Test-DefenderExclusion *> $null
+        $unreadableBaselineExclusions = Get-BaselineDefenderExclusion
+    } finally {
+        Remove-Item Function:\Get-MpComputerStatus, Function:\Get-MpPreference, Function:\Get-ActiveThirdPartyAV, Function:\Get-WinEvent
+    }
+    $defNoStatus = @($script:Findings | Where-Object { $_.RuleId -in @("AIH-DE-DEFENDER-UNQUERYABLE", "AIH-DE-DEFENDER-SERVICE-STOPPED") -and $_.Severity -ne "INFO" })
+    Assert-True ($defNoStatus.Count -eq 1) "Defender status that cannot be read is reported (and not as INFO when no other antivirus is active)" (($script:Findings | ForEach-Object RuleId) -join ", ")
+    Assert-True (@($script:CheckErrors | Where-Object { $_.Check -eq "Event log clearing" }).Count -eq 1) "An unreadable Security log is recorded as a check that could not run"
+    Assert-True (@($script:Findings | Where-Object { $_.RuleId -eq "AIH-FS-DEFENDER-EXCLUSIONS-UNQUERYABLE" -and $_.Severity -eq "WARNING" }).Count -eq 1) "Defender exclusions that cannot be read are reported"
+    Assert-True ($null -eq $unreadableBaselineExclusions) "A baseline does not record Defender exclusions it could not read"
     . "$repoRoot\lib\Helpers.ps1"
 
     Write-TestHeader "FileSystem Check Isolation"

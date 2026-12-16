@@ -107,6 +107,7 @@ This file is checked by `tests/Invoke-MockScan.ps1`: every rule ID in the code m
 | `AIH-FS-HIDDEN-TASK` | WARNING | Task Not Visible to API: … | task path |
 | `AIH-FS-BITS-JOB` | varies | Suspicious BITS Job: … | job name |
 | `AIH-FS-DEFENDER-EXCLUSIONS-UNREADABLE` | INFO | Defender Exclusions Not Readable | — |
+| `AIH-FS-DEFENDER-EXCLUSIONS-UNQUERYABLE` | WARNING | Defender Exclusions Could Not Be Read | — |
 | `AIH-FS-DEFENDER-EXCLUSION-PATH` | varies | Defender Exclusion (Path): … | excluded path |
 | `AIH-FS-DEFENDER-EXCLUSION-PROCESS` | WARNING | Defender Exclusion (Process): … | excluded process |
 | `AIH-FS-DEFENDER-EXCLUSION-EXTENSION` | WARNING | Defender Exclusion (Extension): … | excluded extension |
@@ -133,6 +134,11 @@ This file is checked by `tests/Invoke-MockScan.ps1`: every rule ID in the code m
 | `AIH-DE-TAMPER-PROTECTION` | WARNING | Tamper Protection Not Fully Enabled | — |
 | `AIH-DE-PS-PROFILE` | WARNING | Suspicious PowerShell Profile: … | profile path |
 | `AIH-DE-UNKNOWN-ROOT-CA` | WARNING | Unknown Root CA: … | certificate thumbprint |
+| `AIH-DE-UNKNOWN-USER-ROOT-CA` | WARNING | Root CA in User Store: … | thumbprint |
+| `AIH-DE-POLICY-ROOT-CA` | varies | Root CA Deployed by Policy: … | thumbprint |
+| `AIH-DE-DEFENDER-UNQUERYABLE` | varies | Defender Status Could Not Be Read | — |
+| `AIH-DE-DEFENDER-SERVICE-STOPPED` | CRITICAL | Microsoft Defender Service Not Running | — |
+| `AIH-DE-EVENTLOG-SERVICE-STOPPED` | CRITICAL | Windows Event Log Service Not Running | — |
 
 ## FileSystem (VirusTotal)
 
