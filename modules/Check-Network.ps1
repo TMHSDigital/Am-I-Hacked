@@ -52,6 +52,7 @@ function Invoke-NetworkChecks {
             }) | Out-Null
         }
 
+        $dnsLookups = 0
         foreach ($ip in $externalIPs.Keys) {
             $connList = $externalIPs[$ip]
             $uniqueProcs = $connList | ForEach-Object { $_.Process } | Sort-Object -Unique
@@ -60,16 +61,20 @@ function Invoke-NetworkChecks {
                 $severity = "WARNING"
                 $resolvedHost = $null
 
-                try {
-                    $dnsResult = Resolve-DnsName $ip -ErrorAction SilentlyContinue | Select-Object -First 1
-                    if ($dnsResult -and $dnsResult.NameHost) {
-                        $resolvedHost = $dnsResult.NameHost
-                        if (Test-IsTrustedDomain $resolvedHost) {
-                            $severity = "INFO"
+                # Reverse DNS sends the IP to the configured resolver, so it is skipped in -Offline mode and capped otherwise
+                if (-not $script:OfflineMode -and $dnsLookups -lt 20) {
+                    try {
+                        $dnsLookups++
+                        $dnsResult = Resolve-DnsName $ip -DnsOnly -QuickTimeout -ErrorAction SilentlyContinue | Select-Object -First 1
+                        if ($dnsResult -and $dnsResult.NameHost) {
+                            $resolvedHost = $dnsResult.NameHost
+                            if (Test-IsTrustedDomain $resolvedHost) {
+                                $severity = "INFO"
+                            }
                         }
+                    } catch {
+                        Write-Verbose "Reverse-DNS lookup failed for ${ip}: $_"
                     }
-                } catch {
-                    Write-Verbose "Reverse-DNS lookup failed for ${ip}: $_"
                 }
 
                 Add-Finding -Severity $severity -Category "Network" `

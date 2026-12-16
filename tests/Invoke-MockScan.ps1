@@ -957,6 +957,30 @@ try {
         Assert-True (($failOut -join "`n") -notmatch "System appears clean") "An incomplete scan never prints 'System appears clean'"
         Assert-True ($cimProbe.Timeout -eq 60) "CIM queries get the CimTimeoutSeconds operation timeout (default 60)" "saw $($cimProbe.Timeout)"
 
+        Write-TestHeader "Offline Means No Reverse DNS"
+        $dnsProbe = @{ Calls = 0; Quick = $false }
+        function Get-NetTCPConnection {
+            [CmdletBinding()] param([string]$State)
+            if ($State) { return }
+            1..5 | ForEach-Object { [PSCustomObject]@{ State = "Established"; RemoteAddress = "203.0.113.9"; RemotePort = 443; LocalAddress = "10.0.0.2"; LocalPort = 50000 + $_; OwningProcess = $PID } }
+        }
+        function Resolve-DnsName {
+            [CmdletBinding()] param([Parameter(Position = 0)]$Name, [switch]$DnsOnly, [switch]$QuickTimeout)
+            $dnsProbe.Calls++
+            $dnsProbe.Quick = $QuickTimeout.IsPresent
+        }
+        $dnsDir = Join-Path $testTempDir "reports_dns"
+        New-Item -ItemType Directory -Path $dnsDir -Force | Out-Null
+        try {
+            & "$repoRoot\AmIHacked.ps1" -OutputPath $dnsDir -Offline -CIMode -Modules Network -SkipModules Baseline *>&1 | Out-Null
+            $offlineCalls = $dnsProbe.Calls
+            & "$repoRoot\AmIHacked.ps1" -OutputPath $dnsDir -CIMode -Modules Network -SkipModules Baseline *>&1 | Out-Null
+        } finally {
+            Remove-Item Function:\Get-NetTCPConnection, Function:\Resolve-DnsName
+        }
+        Assert-True ($offlineCalls -eq 0) "-Offline sends no reverse-DNS queries" "$offlineCalls calls"
+        Assert-True ($dnsProbe.Calls -eq 1 -and $dnsProbe.Quick) "Online reverse DNS uses a quick timeout" "$($dnsProbe.Calls) calls, quick=$($dnsProbe.Quick)"
+
         Write-TestHeader "Check Error Isolation"
         $isoDir = Join-Path $testTempDir "reports_iso"
         New-Item -ItemType Directory -Path $isoDir -Force | Out-Null
