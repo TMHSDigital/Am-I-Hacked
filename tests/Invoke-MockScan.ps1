@@ -261,6 +261,70 @@ try {
     Assert-True ($svcHits.Count -eq 1 -and $svcHits[0].Key -eq "usersvc") "A service binary in a user folder is CRITICAL unless the service is whitelisted" (($svcHits | ForEach-Object Key) -join ", ")
     $script:Config = $savedProcCfg
 
+    Write-TestHeader "Network Detections"
+    . "$repoRoot\modules\Check-Network.ps1"
+    $savedNetCfg = $script:Config; $savedOffline = $script:OfflineMode
+    $script:Config = Get-DefaultConfig
+    $script:Config.TrustedIPs = @("198.51.100.9", "192.0.2.0/24")
+    $script:Config.TrustedPorts = @(7777)
+    $script:Config.AbuseIPDBKey = "test-key"
+    $script:Config.AbuseIPDBMaxChecks = 3
+    $mkConn = { param($ip, $port, $n) foreach ($i in 1..$n) { [PSCustomObject]@{ State = "Established"; RemoteAddress = $ip; RemotePort = $port; LocalAddress = "10.0.0.2"; LocalPort = 51000 + $i; OwningProcess = 900 } } }
+    $script:MockConns = @(
+        & $mkConn "203.0.113.7" 443 5      # 5 connections: high count
+        & $mkConn "203.0.113.8" 443 4      # 4: below the threshold
+        & $mkConn "203.0.113.9" 23 1       # uncommon remote port
+        & $mkConn "10.0.0.5" 23 5          # private: ignored
+        & $mkConn "198.51.100.9" 23 5      # trusted exact
+        & $mkConn "192.0.2.44" 23 5        # trusted CIDR
+    )
+    $script:MockListen = @(
+        [PSCustomObject]@{ State = "Listen"; LocalAddress = "0.0.0.0"; LocalPort = 4444; OwningProcess = 900 }
+        [PSCustomObject]@{ State = "Listen"; LocalAddress = "::"; LocalPort = 4444; OwningProcess = 900 }
+        [PSCustomObject]@{ State = "Listen"; LocalAddress = "0.0.0.0"; LocalPort = 6123; OwningProcess = 900 }
+        [PSCustomObject]@{ State = "Listen"; LocalAddress = "127.0.0.1"; LocalPort = 6124; OwningProcess = 900 }
+        [PSCustomObject]@{ State = "Listen"; LocalAddress = "0.0.0.0"; LocalPort = 7777; OwningProcess = 900 }
+        [PSCustomObject]@{ State = "Listen"; LocalAddress = "0.0.0.0"; LocalPort = 5985; OwningProcess = 4 }
+    )
+    $script:AbuseScores = @{ "203.0.113.7" = 49; "203.0.113.8" = 50; "203.0.113.9" = 80 }
+    $script:AbuseCalls = 0
+    function Get-NetTCPConnection { [CmdletBinding()] param([string]$State) if ($State -eq "Listen") { $script:MockListen } else { $script:MockConns } }
+    function Get-CimInstance { [CmdletBinding()] param([Parameter(Position = 0)][string]$ClassName) if ($ClassName -eq "Win32_Process") { [PSCustomObject]@{ ProcessId = 900; Name = "agent.exe"; ExecutablePath = "C:\X\agent.exe" } } }
+    function Resolve-DnsName { [CmdletBinding()] param([Parameter(Position = 0)]$Name, [switch]$DnsOnly, [switch]$QuickTimeout) }
+    function Get-DnsClientServerAddress { [CmdletBinding()] param() [PSCustomObject]@{ InterfaceAlias = "Ethernet"; ServerAddresses = @("203.0.113.53", "8.8.8.8") }; [PSCustomObject]@{ InterfaceAlias = "Wi-Fi"; ServerAddresses = @("203.0.113.53", "fe80::1") } }
+    function Get-NetFirewallProfile { [CmdletBinding()] param() [PSCustomObject]@{ Name = "Domain"; Enabled = $true }; [PSCustomObject]@{ Name = "Public"; Enabled = $false } }
+    function Invoke-RestMethod { [CmdletBinding()] param($Uri, $Headers, $Method, $Body, [int]$TimeoutSec) $script:AbuseCalls++; [PSCustomObject]@{ data = [PSCustomObject]@{ abuseConfidenceScore = $script:AbuseScores[$Body.ipAddress]; totalReports = 3; isp = "x"; countryCode = "XX" } } }
+    try {
+        $script:OfflineMode = $false
+        $script:Findings = [System.Collections.ArrayList]::new()
+        Invoke-NetworkChecks *> $null
+        $onlineFindings = @($script:Findings); $onlineCalls = $script:AbuseCalls
+        $script:OfflineMode = $true; $script:AbuseCalls = 0
+        $script:Findings = [System.Collections.ArrayList]::new()
+        Invoke-NetworkChecks *> $null
+        $offlineCalls = $script:AbuseCalls
+    } finally {
+        Remove-Item Function:\Get-NetTCPConnection, Function:\Get-CimInstance, Function:\Resolve-DnsName, Function:\Get-DnsClientServerAddress, Function:\Get-NetFirewallProfile, Function:\Invoke-RestMethod
+        $script:Config = $savedNetCfg; $script:OfflineMode = $savedOffline
+    }
+    $nf = { param($r) @($onlineFindings | Where-Object { $_.RuleId -eq $r }) }
+    $high = @(& $nf "AIH-NET-HIGH-CONNECTION-COUNT")
+    Assert-True ($high.Count -eq 1 -and $high[0].Key -eq "203.0.113.7" -and $high[0].Severity -eq "WARNING") "5 connections to one public IP is a WARNING; 4 is not; private and trusted IPs are ignored" (($high | ForEach-Object Key) -join ", ")
+    $ports = @(& $nf "AIH-NET-UNCOMMON-REMOTE-PORT")
+    Assert-True ($ports.Count -eq 1 -and $ports[0].Key -like "*203.0.113.9:23") "A connection to remote port 23 is flagged; 443, private and trusted IPs are not" (($ports | ForEach-Object Key) -join ", ")
+    $listen = @(& $nf "AIH-NET-UNUSUAL-LISTENER")
+    $l4444 = @($listen | Where-Object { $_.Key -like "4444|*" })
+    Assert-True ($l4444.Count -eq 1 -and $l4444[0].Severity -eq "CRITICAL" -and ((@("$($l4444[0].Details.LocalAddresses)" -split ", " | Sort-Object) -join ",") -eq "::,0.0.0.0") -and
+                 @($listen | Where-Object { $_.Key -like "6123|*" -and $_.Severity -eq "WARNING" }).Count -eq 1 -and
+                 @($listen | Where-Object { $_.Key -like "6124|*" -or $_.Key -like "7777|*" }).Count -eq 0) "Listeners: backdoor port CRITICAL (0.0.0.0 and :: merged), other all-interface port WARNING, loopback and trusted ports ignored" (($listen | ForEach-Object { "$($_.Key)=$($_.Severity)" }) -join ", ")
+    Assert-True (@(& $nf "AIH-NET-REMOTE-ACCESS-LISTENER" | Where-Object { $_.Key -eq "5985" -and $_.Severity -eq "WARNING" }).Count -eq 1) "A WinRM listener on 5985 is reported"
+    $dnsF = @(& $nf "AIH-NET-UNUSUAL-DNS-SERVER")
+    Assert-True ($dnsF.Count -eq 1 -and $dnsF[0].Key -eq "203.0.113.53" -and $dnsF[0].Description -match "Ethernet" -and $dnsF[0].Description -match "Wi-Fi") "An unknown DNS server on two adapters is one finding naming both; known and link-local servers are not" (($dnsF | ForEach-Object Key) -join ", ")
+    Assert-True (@(& $nf "AIH-NET-FIREWALL-DISABLED" | Where-Object { $_.Key -eq "Public" -and $_.Severity -eq "CRITICAL" }).Count -eq 1) "A disabled firewall profile is CRITICAL"
+    $mal = @(& $nf "AIH-NET-MALICIOUS-IP")
+    Assert-True ((($mal | Sort-Object Key | ForEach-Object { "$($_.Key)=$($_.Severity)" }) -join ",") -eq "203.0.113.8=WARNING,203.0.113.9=CRITICAL" -and $onlineCalls -eq 3) "AbuseIPDB scores 49/50/80 give nothing/WARNING/CRITICAL" (($mal | ForEach-Object { "$($_.Key)=$($_.Severity)" }) -join ",")
+    Assert-True ($offlineCalls -eq 0) "-Offline makes no AbuseIPDB calls"
+
     Write-TestHeader "Parent Process And PID Reuse"
     . "$repoRoot\modules\Check-Processes.ps1"
     $t0 = Get-Date
