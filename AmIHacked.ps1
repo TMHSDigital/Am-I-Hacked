@@ -10,7 +10,8 @@
       - Defense Evasion Detection
     Generates an HTML report with findings categorized as CRITICAL, WARNING, or INFO.
 .PARAMETER OutputPath
-    Directory for the HTML report. Defaults to .\reports
+    Directory for the HTML report, exports and baseline. Defaults to .\reports. Scans auto-compare
+    against baseline_latest.json in this directory.
 .PARAMETER SkipModules
     Array of module names to skip (e.g., 'Network','FileSystem')
 .PARAMETER Modules
@@ -23,7 +24,8 @@
 .PARAMETER Offline
     Disable all API calls (VirusTotal, AbuseIPDB). Rely purely on local heuristics.
 .PARAMETER BaselinePath
-    Path to a previous baseline JSON for diff comparison.
+    Path to a previous baseline JSON for diff comparison. Without it, baseline_latest.json in
+    -OutputPath is used when present.
 .PARAMETER BaselineHash
     SHA-256 of the baseline file, as printed by -CreateBaseline. If the baseline's hash differs,
     it is not used and a WARNING is raised.
@@ -215,7 +217,8 @@ if ($script:RedactMode) {
 
 # ── Baseline Comparison ──────────────────────────────────────────────────────
 
-$defaultBaselinePath = Join-Path (Join-Path $PSScriptRoot "reports") "baseline_latest.json"
+# -CreateBaseline writes baseline_latest.json into -OutputPath, so auto-compare reads it from there
+$defaultBaselinePath = Join-Path $OutputPath "baseline_latest.json"
 
 # Progress: one section per runnable module, one for the report, and one for the baseline comparison when it runs
 $script:ModuleTotal = @($discoveredModules | Where-Object { $SkipModules -notcontains $_.Name }).Count + 1
@@ -340,7 +343,11 @@ if ($ExportSarif) {
 
 if ($CreateBaseline) {
     Export-Baseline -OutputPath $OutputPath
-    Write-Status "Baseline created. Future scans will auto-compare against it." -Color Green
+    if ($OutputPath -eq (Join-Path $PSScriptRoot "reports")) {
+        Write-Status "Baseline created. Future scans will auto-compare against it." -Color Green
+    } else {
+        Write-Status "Baseline created. Future scans with -OutputPath '$(Invoke-Redact $OutputPath)' will auto-compare against it (or pass -BaselinePath)." -Color Green
+    }
 }
 
 # ── Summary ──────────────────────────────────────────────────────────────────

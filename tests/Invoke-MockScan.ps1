@@ -898,6 +898,15 @@ try {
         Assert-True (@($isoSummary.checkErrors) -contains "Network/DNS Configuration") "A check that throws is recorded as a check error" "errors=$(@($isoSummary.checkErrors) -join ',')"
         Assert-True ($isoText -match "Checking hosts file" -and $isoText -match "Checking Windows Firewall status") "Checks after the failing one still run"
 
+        Write-TestHeader "Baseline In Custom OutputPath"
+        $bdir = Join-Path $testTempDir "reports_custom_baseline"
+        New-Item -ItemType Directory -Path $bdir -Force | Out-Null
+        & "$repoRoot\AmIHacked.ps1" -OutputPath $bdir -Offline -CIMode -CreateBaseline -SkipModules Processes,Network,Accounts,FileSystem,DefenseEvasion,Baseline *>&1 | Out-Null
+        & "$repoRoot\AmIHacked.ps1" -OutputPath $bdir -Offline -CIMode -ExportJson -SkipModules Processes,Network,Accounts,FileSystem,DefenseEvasion *>&1 | Out-Null
+        $bJson = Get-ChildItem $bdir -Filter "AmIHacked_*.json" | Select-Object -First 1
+        $bFindings = if ($bJson) { @((Get-Content $bJson.FullName -Raw | ConvertFrom-Json).Findings) } else { @() }
+        Assert-True ((Test-Path (Join-Path $bdir "baseline_latest.json")) -and $bJson -and @($bFindings | Where-Object { $_.RuleId -eq "AIH-GEN-NO-BASELINE" }).Count -eq 0) "A baseline created with -OutputPath is auto-compared by later scans with the same -OutputPath"
+
         Write-TestHeader "Documented CI Summary Recipe"
         # Exactly the recipe in README.md / CLAUDE.md: 2>&1 capture, split on the delimiter
         $recipeDir = Join-Path $testTempDir "reports_recipe"
