@@ -85,7 +85,7 @@ function Generate-HtmlReport {
         }
 
         foreach ($finding in $sortedFindings) {
-            $sevClass = $finding.Severity.ToLower()
+            $sevClass = $finding.Severity.ToLowerInvariant()
 
             $mitreHtml = ""
             if ($finding.MITRE -and $finding.MITRE.Count -gt 0) {

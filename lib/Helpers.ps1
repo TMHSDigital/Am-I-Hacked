@@ -916,7 +916,7 @@ function Get-HostsSecurityEntry {
         $tokens = @($content -split '\s+')
         if ($tokens.Count -lt 2) { continue }
         foreach ($hostName in $tokens[1..($tokens.Count - 1)]) {
-            $h = $hostName.ToLower().TrimEnd('.')
+            $h = $hostName.ToLowerInvariant().TrimEnd('.')
             $isSecurity = $false
             foreach ($d in $securityHosts) {
                 if ($h -eq $d -or $h.EndsWith(".$d")) { $isSecurity = $true; break }
@@ -1003,7 +1003,7 @@ function Get-TrustedRootThumbprints {
 
     foreach ($gpoPath in @('HKLM:\SOFTWARE\Policies\Microsoft\SystemCertificates\Root\Certificates',
                            'HKLM:\SOFTWARE\Microsoft\EnterpriseCertificates\Root\Certificates')) {
-        Get-ChildItem $gpoPath -ErrorAction SilentlyContinue | ForEach-Object { $set[$_.PSChildName.ToUpper()] = "Enterprise" }
+        Get-ChildItem $gpoPath -ErrorAction SilentlyContinue | ForEach-Object { $set[$_.PSChildName.ToUpperInvariant()] = "Enterprise" }
     }
 
     return [PSCustomObject]@{ Thumbprints = $set; FromCtl = $fromCtl }

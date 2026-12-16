@@ -14,12 +14,12 @@ function Invoke-ProcessesChecks {
     }
     $whitelist = @()
     if ($script:Config.ProcessWhitelist) {
-        $whitelist = $script:Config.ProcessWhitelist | ForEach-Object { $_.ToLower() }
+        $whitelist = $script:Config.ProcessWhitelist | ForEach-Object { $_.ToLowerInvariant() }
     }
 
     $serviceWhitelist = @()
     if ($script:Config.ServiceWhitelist) {
-        $serviceWhitelist = $script:Config.ServiceWhitelist | ForEach-Object { $_.ToLower() }
+        $serviceWhitelist = $script:Config.ServiceWhitelist | ForEach-Object { $_.ToLowerInvariant() }
     }
 
     $processCount = 0
@@ -34,7 +34,7 @@ function Invoke-ProcessesChecks {
 
         foreach ($proc in $processes) {
             $processCount++
-            $procName = ($proc.Name -replace '\.exe$', '').ToLower()
+            $procName = ($proc.Name -replace '\.exe$', '').ToLowerInvariant()
             $procPath = $proc.ExecutablePath
 
             if ($whitelist -contains $procName) { continue }
@@ -112,15 +112,15 @@ function Invoke-ProcessesChecks {
         }
 
         foreach ($proc in $processes) {
-            $childName = $proc.Name.ToLower()
+            $childName = $proc.Name.ToLowerInvariant()
             $parentPid = $proc.ParentProcessId
             $parentProc = $pidLookup[$parentPid]
 
             if (-not $parentProc) { continue }
-            $parentName = $parentProc.Name.ToLower()
+            $parentName = $parentProc.Name.ToLowerInvariant()
 
             foreach ($pair in $suspiciousPairs) {
-                if ($parentName -eq $pair.Parent.ToLower() -and $childName -eq $pair.Child.ToLower()) {
+                if ($parentName -eq $pair.Parent.ToLowerInvariant() -and $childName -eq $pair.Child.ToLowerInvariant()) {
                     Add-Finding -Severity "CRITICAL" -Category "Process" `
                         -RuleId "AIH-PROC-SUSPICIOUS-CHAIN" -Key "$($parentProc.Name)|$($proc.Name)" `
                         -Title "Suspicious Process Chain: $($parentProc.Name) → $($proc.Name)" `
@@ -159,10 +159,10 @@ function Invoke-ProcessesChecks {
 
         foreach ($proc in $processes) {
             if (-not $proc.ExecutablePath) { continue }
-            $path = $proc.ExecutablePath.ToLower()
+            $path = $proc.ExecutablePath.ToLowerInvariant()
 
             foreach ($tempDir in $tempPaths) {
-                if ($path.StartsWith($tempDir.ToLower())) {
+                if ($path.StartsWith($tempDir.ToLowerInvariant())) {
                     $sig = Get-FileSignature -FilePath $proc.ExecutablePath
                     $versionInfo = Get-FileVersionInfo -FilePath $proc.ExecutablePath
 
@@ -216,7 +216,7 @@ function Invoke-ProcessesChecks {
         foreach ($svc in $services) {
             $svcPath = $svc.PathName
             if (-not $svcPath) { continue }
-            if ($serviceWhitelist -contains $svc.Name.ToLower()) { continue }
+            if ($serviceWhitelist -contains $svc.Name.ToLowerInvariant()) { continue }
 
             if ($svcPath -match "\\Temp\\" -or $svcPath -match "\\AppData\\" -or $svcPath -match "\\Users\\[^\\]+\\Desktop\\") {
                 Add-Finding -Severity "CRITICAL" -Category "Process" `
@@ -279,7 +279,7 @@ function Invoke-ProcessesChecks {
         )
 
         foreach ($proc in $processes) {
-            $name = ($proc.Name -replace '\.exe$', '').ToLower()
+            $name = ($proc.Name -replace '\.exe$', '').ToLowerInvariant()
             if ($suspiciousNames -contains $name) {
                 Add-Finding -Severity "CRITICAL" -Category "Process" `
                     -RuleId "AIH-PROC-ATTACK-TOOL" -Key "$($proc.Name)" `

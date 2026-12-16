@@ -120,6 +120,20 @@ try {
     $script:ModuleTotal = $savedTotal; $script:ModuleIndex = $savedIndex
     Assert-True ($null -eq $progressError) "More sections than the module total do not throw" "$progressError"
 
+    Write-TestHeader "Report Under Turkish Locale"
+    $trFindings = [System.Collections.ArrayList]::new()
+    $trFindings.Add([PSCustomObject]@{ Severity = "CRITICAL"; Category = "Unit"; Title = "t"; Description = "d"; Remediation = "r"; Details = $null; MITRE = @() }) | Out-Null
+    $trReport = Join-Path $testTempDir "unit_tr.html"
+    $savedCulture = [System.Threading.Thread]::CurrentThread.CurrentCulture
+    try {
+        [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::GetCultureInfo("tr-TR")
+        Generate-HtmlReport -Findings $trFindings -SystemInfo @{ ComputerName = "U"; UserName = "u"; Domain = "u"; OSVersion = "u"; OSBuild = "0"; PSVersion = "5.1"; IsAdmin = $false; ScanTime = (Get-Date) } `
+            -OutputFile $trReport -Duration ([timespan]::FromSeconds(1)) -Version "test" | Out-Null
+    } finally {
+        [System.Threading.Thread]::CurrentThread.CurrentCulture = $savedCulture
+    }
+    Assert-True ((Get-Content $trReport -Raw) -match 'class="finding finding-critical" data-severity="critical"') "Severity classes stay ASCII under the tr-TR culture"
+
     Write-TestHeader "Report Verdict With One Critical"
     $unitFindings = [System.Collections.ArrayList]::new()
     $unitFindings.Add([PSCustomObject]@{ Severity = "CRITICAL"; Category = "Unit"; Title = "Unit critical"; Description = "d"; Remediation = "r"; Details = $null; MITRE = @("T1059") }) | Out-Null

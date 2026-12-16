@@ -128,7 +128,7 @@ function Test-TempFile {
         try {
             $files = Get-ChildItem $dir -Recurse -Depth 2 -File -ErrorAction SilentlyContinue |
                 Where-Object {
-                    $ext = $_.Extension.ToLower()
+                    $ext = $_.Extension.ToLowerInvariant()
                     $ext -in $suspiciousExtensions
                 }
 
@@ -183,7 +183,7 @@ function Test-TempFile {
                 if ($nameParts.Count -ge 3) {
                     $deceptiveExts = @('.pdf','.doc','.docx','.xls','.xlsx','.ppt','.pptx','.jpg','.jpeg','.png','.gif','.bmp','.txt','.csv','.zip','.rar','.7z','.mp3','.mp4','.avi','.mov','.htm','.html','.rtf','.odt','.iso')
                     $secondToLast = ".$($nameParts[-2])"
-                    if ($deceptiveExts -contains $secondToLast.ToLower()) {
+                    if ($deceptiveExts -contains $secondToLast.ToLowerInvariant()) {
                         $doubleExt = $true
                     }
                 }
@@ -341,7 +341,7 @@ function Test-InfoStealerArtifact {
             Where-Object { $_.CreationTime -gt (Get-Date).AddDays(-3) }
 
         foreach ($f in $tempFiles) {
-            if ($stealerPatterns -contains $f.Name.ToLower()) {
+            if ($stealerPatterns -contains $f.Name.ToLowerInvariant()) {
                 Add-Finding -Severity "CRITICAL" -Category "FileSystem" `
                     -RuleId "AIH-FS-STEALER-OUTPUT" -Key "$($f.FullName)" `
                     -Title "Stealer Output File: $($f.Name)" `
@@ -467,7 +467,7 @@ function Test-StartupFolder {
         if (-not (Test-Path $startupFolder)) { continue }
         try {
             $startupItems = Get-ChildItem $startupFolder -File -ErrorAction SilentlyContinue |
-                Where-Object { $startupExtensions -contains $_.Extension.ToLower() }
+                Where-Object { $startupExtensions -contains $_.Extension.ToLowerInvariant() }
 
             foreach ($item in $startupItems) {
                 Add-Finding -Severity "WARNING" -Category "FileSystem" `
@@ -579,7 +579,7 @@ function Test-ComHijacking {
 
                 if (-not [System.IO.Path]::IsPathRooted($dllPath)) {
                     $dllName = [System.IO.Path]::GetFileName($dllPath)
-                    if ($knownComDlls -contains $dllName.ToLower()) { continue }
+                    if ($knownComDlls -contains $dllName.ToLowerInvariant()) { continue }
                     $resolved = Join-Path $env:SystemRoot "System32\$dllPath"
                     if (Test-Path $resolved) {
                         $dllPath = $resolved
