@@ -1020,6 +1020,12 @@ try {
     $legacyOut = Compare-Baseline -BaselinePath $legacyBaseline *>&1 | Out-String
     Assert-True ($legacyOut -notmatch "Could not compare baseline" -and @($script:Findings | Where-Object { $_.Title -like "New Scheduled Task*" }).Count -eq 0) "Baseline without task/exclusion keys still loads"
 
+    Write-TestHeader "Run Key Entries"
+    function Get-ItemProperty { [CmdletBinding()] param([Parameter(Position = 0)][string]$Path) if ($Path -like "HKCU:*\Run") { [PSCustomObject]@{ PSPath = "x"; PSParentPath = "y"; "(default)" = ""; App = "C:\a.exe" } } }
+    $runEntries = @(Get-RunKeyEntry)
+    Remove-Item Function:\Get-ItemProperty
+    Assert-True ($runEntries.Count -eq 1 -and $runEntries[0].Name -eq "App" -and $runEntries[0].Key -eq "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -and $runEntries[0].Value -eq "C:\a.exe") "Get-RunKeyEntry returns Run values only (no PS* properties or default value)" (($runEntries | ForEach-Object { "$($_.Key)|$($_.Name)" }) -join ", ")
+
     Write-TestHeader "Baseline Ports, Services, Accounts And Run Keys"
     # One mocked system state, exported and then compared after changes
     $script:MockState = @{

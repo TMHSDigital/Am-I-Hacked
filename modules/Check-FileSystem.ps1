@@ -381,66 +381,54 @@ function Test-AutorunPersistence {
 
     Write-Status "Checking common persistence/autorun locations..."
 
-    foreach ($key in $script:RunKeyPaths) {
-        try {
-            $entries = Get-ItemProperty $key -ErrorAction SilentlyContinue
-            if (-not $entries) { continue }
+    foreach ($prop in @(Get-RunKeyEntry)) {
+        $key = $prop.Key
+        $value = $prop.Value
+        if (-not $value) { continue }
 
-            $props = $entries.PSObject.Properties | Where-Object {
-                $_.Name -notmatch '^PS' -and $_.Name -ne "(default)"
-            }
+        $severity = "INFO"
+        $suspicious = $false
 
-            foreach ($prop in $props) {
-                $value = $prop.Value
-                if (-not $value) { continue }
+        if ($value -match "\\Temp\\" -or $value -match "\\AppData\\Local\\Temp") {
+            $severity = Get-MaxSeverity $severity "CRITICAL"
+            $suspicious = $true
+        }
+        if ($value -match "powershell.*-enc" -or $value -match "powershell.*-e " -or $value -match "-WindowStyle\s+Hidden") {
+            $severity = Get-MaxSeverity $severity "CRITICAL"
+            $suspicious = $true
+        }
+        if ($value -match "mshta|wscript|cscript|regsvr32|rundll32.*javascript") {
+            $severity = Get-MaxSeverity $severity "WARNING"
+            $suspicious = $true
+        }
+        if ($value -match "\^|``|%[a-z]") {
+            $severity = Get-MaxSeverity $severity "WARNING"
+            $suspicious = $true
+        }
 
-                $severity = "INFO"
-                $suspicious = $false
-
-                if ($value -match "\\Temp\\" -or $value -match "\\AppData\\Local\\Temp") {
-                    $severity = Get-MaxSeverity $severity "CRITICAL"
-                    $suspicious = $true
-                }
-                if ($value -match "powershell.*-enc" -or $value -match "powershell.*-e " -or $value -match "-WindowStyle\s+Hidden") {
-                    $severity = Get-MaxSeverity $severity "CRITICAL"
-                    $suspicious = $true
-                }
-                if ($value -match "mshta|wscript|cscript|regsvr32|rundll32.*javascript") {
-                    $severity = Get-MaxSeverity $severity "WARNING"
-                    $suspicious = $true
-                }
-                if ($value -match "\^|``|%[a-z]") {
-                    $severity = Get-MaxSeverity $severity "WARNING"
-                    $suspicious = $true
-                }
-
-                if ($suspicious) {
-                    Add-Finding -Severity $severity -Category "FileSystem" `
-                        -RuleId "AIH-FS-AUTORUN-SUSPICIOUS" -Key "$key\$($prop.Name)" `
-                        -Title "Suspicious Autorun: $($prop.Name)" `
-                        -Description "Registry key '$key' contains a suspicious autorun entry '$($prop.Name)' with value: '$value'. This persistence mechanism will execute every time the system/user starts." `
-                        -Remediation "If you don't recognize this entry, remove it: Remove-ItemProperty -Path '$key' -Name '$($prop.Name)'" `
-                        -Details @{
-                            RegistryKey = $key
-                            EntryName = $prop.Name
-                            Value = $value
-                        } `
-                        -MITRE @("T1547.001")
-                } else {
-                    Add-Finding -Severity "INFO" -Category "FileSystem" `
-                        -RuleId "AIH-FS-AUTORUN" -Key "$key\$($prop.Name)" `
-                        -Title "Autorun Entry: $($prop.Name)" `
-                        -Description "Autorun at '$key': '$($prop.Name)' = '$value'" `
-                        -Details @{
-                            RegistryKey = $key
-                            EntryName = $prop.Name
-                            Value = $value
-                        } `
-                        -MITRE @("T1547.001")
-                }
-            }
-        } catch {
-            Write-Verbose "Could not read autorun key '$key': $_"
+        if ($suspicious) {
+            Add-Finding -Severity $severity -Category "FileSystem" `
+                -RuleId "AIH-FS-AUTORUN-SUSPICIOUS" -Key "$key\$($prop.Name)" `
+                -Title "Suspicious Autorun: $($prop.Name)" `
+                -Description "Registry key '$key' contains a suspicious autorun entry '$($prop.Name)' with value: '$value'. This persistence mechanism will execute every time the system/user starts." `
+                -Remediation "If you don't recognize this entry, remove it: Remove-ItemProperty -Path '$key' -Name '$($prop.Name)'" `
+                -Details @{
+                    RegistryKey = $key
+                    EntryName = $prop.Name
+                    Value = $value
+                } `
+                -MITRE @("T1547.001")
+        } else {
+            Add-Finding -Severity "INFO" -Category "FileSystem" `
+                -RuleId "AIH-FS-AUTORUN" -Key "$key\$($prop.Name)" `
+                -Title "Autorun Entry: $($prop.Name)" `
+                -Description "Autorun at '$key': '$($prop.Name)' = '$value'" `
+                -Details @{
+                    RegistryKey = $key
+                    EntryName = $prop.Name
+                    Value = $value
+                } `
+                -MITRE @("T1547.001")
         }
     }
 }

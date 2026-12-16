@@ -37,6 +37,22 @@ function Get-ModuleCategory {
     }
 }
 
+function Get-RunKeyEntry {
+    <# Every value under the Run/RunOnce keys in $script:RunKeyPaths as { Key, Name, Value }; one place for the autorun check, baseline export and compare. #>
+    foreach ($key in $script:RunKeyPaths) {
+        try {
+            $entries = Get-ItemProperty $key -ErrorAction SilentlyContinue
+            if (-not $entries) { continue }
+            foreach ($prop in $entries.PSObject.Properties) {
+                if ($prop.Name -match '^PS' -or $prop.Name -eq "(default)") { continue }
+                [PSCustomObject]@{ Key = $key; Name = $prop.Name; Value = $prop.Value }
+            }
+        } catch {
+            Write-Verbose "Could not read Run key '${key}': $_"
+        }
+    }
+}
+
 function Get-SeverityCounts {
     <# CRITICAL/WARNING/INFO counts for a list of findings (always arrays, so a single match counts as 1 in PS 5.1). #>
     param([object[]]$Findings)
@@ -1450,19 +1466,7 @@ function Export-Baseline {
             )
 
             RunKeys = @(
-                $script:RunKeyPaths | ForEach-Object {
-                    $key = $_
-                    try {
-                        $entries = Get-ItemProperty $key -ErrorAction SilentlyContinue
-                        if ($entries) {
-                            $entries.PSObject.Properties | Where-Object { $_.Name -notmatch '^PS' -and $_.Name -ne "(default)" } | ForEach-Object {
-                                @{ Key = $key; Name = $_.Name; Value = $_.Value }
-                            }
-                        }
-                    } catch {
-                        Write-Verbose "Could not read Run key '${key}': $_"
-                    }
-                }
+                Get-RunKeyEntry | ForEach-Object { @{ Key = $_.Key; Name = $_.Name; Value = $_.Value } }
             )
 
             LocalAccounts = @(
@@ -1601,24 +1605,15 @@ function Compare-Baseline {
         }
 
         $oldRunEntries = $old.RunKeys | ForEach-Object { "$($_.Key)\$($_.Name)" }
-        foreach ($keyPath in $script:RunKeyPaths) {
-            try {
-                $entries = Get-ItemProperty $keyPath -ErrorAction SilentlyContinue
-                if (-not $entries) { continue }
-                $entries.PSObject.Properties | Where-Object { $_.Name -notmatch '^PS' -and $_.Name -ne "(default)" } | ForEach-Object {
-                    $fullKey = "$keyPath\$($_.Name)"
-                    if ($fullKey -notin $oldRunEntries) {
-                        Add-Finding -Severity "WARNING" -Category "Baseline" `
-                            -RuleId "AIH-BASE-NEW-AUTORUN" -Key "$keyPath\$($_.Name)" `
-                            -Title "New Autorun Entry: $($_.Name)" `
-                            -Description "Autorun entry '$($_.Name)' at '$keyPath' was not present in the baseline. Value: '$($_.Value)'." `
-                            -Remediation "If unexpected, remove: Remove-ItemProperty -Path '$keyPath' -Name '$($_.Name)'" `
-                            -Details @{ Key = $keyPath; Name = $_.Name; Value = $_.Value; BaselineDate = $old.Timestamp } `
-                            -MITRE @("T1547.001")
-                    }
-                }
-            } catch {
-                Write-Verbose "Could not read Run key '$keyPath' for baseline comparison: $_"
+        foreach ($run in @(Get-RunKeyEntry)) {
+            if ("$($run.Key)\$($run.Name)" -notin $oldRunEntries) {
+                Add-Finding -Severity "WARNING" -Category "Baseline" `
+                    -RuleId "AIH-BASE-NEW-AUTORUN" -Key "$($run.Key)\$($run.Name)" `
+                    -Title "New Autorun Entry: $($run.Name)" `
+                    -Description "Autorun entry '$($run.Name)' at '$($run.Key)' was not present in the baseline. Value: '$($run.Value)'." `
+                    -Remediation "If unexpected, remove: Remove-ItemProperty -Path '$($run.Key)' -Name '$($run.Name)'" `
+                    -Details @{ Key = $run.Key; Name = $run.Name; Value = $run.Value; BaselineDate = $old.Timestamp } `
+                    -MITRE @("T1547.001")
             }
         }
 
