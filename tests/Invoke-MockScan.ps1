@@ -191,6 +191,19 @@ try {
     Assert-True (@($externalLoads).Count -eq 0 -and $unitHtml -match "Content-Security-Policy") "Report loads no external resources and sets a CSP" (@($externalLoads) -join ", ")
     Assert-True ($unitHtml.Contains("Unit info &lt;b&gt;markup&lt;/b&gt;") -and -not $unitHtml.Contains("<b>markup</b>")) "Finding titles are HTML-encoded in the report"
 
+    Write-TestHeader "Report Escaping And Copy Commands"
+    $escFindings = [System.Collections.ArrayList]::new()
+    $escFindings.Add([PSCustomObject]@{ Severity = "WARNING"; Category = "Unit"; Title = "e1"; Description = "a <script>x</script> b"; Remediation = "If unexpected, disable it: Disable-ScheduledTask -TaskName 'T' -TaskPath '\'"; Details = @{ P = '</pre><script>1</script>' }; MITRE = @("T1059.001") }) | Out-Null
+    $escFindings.Add([PSCustomObject]@{ Severity = "WARNING"; Category = "Unit"; Title = "e2"; Description = "d"; Remediation = "<img src=x onerror=alert(1)> Run sfc /scannow. Then reboot."; Details = $null; MITRE = @() }) | Out-Null
+    $escReport = Join-Path $testTempDir "unit_escape.html"
+    Generate-HtmlReport -Findings $escFindings -SystemInfo @{ ComputerName = "U"; UserName = "u"; Domain = "u"; OSVersion = "u"; OSBuild = "0"; PSVersion = "5.1"; IsAdmin = $false; ScanTime = (Get-Date) } `
+        -OutputFile $escReport -Duration ([timespan]::FromSeconds(1)) -Version "test" *> $null
+    $escHtml = Get-Content $escReport -Raw
+    Assert-True ($escHtml -notmatch '<script>x' -and $escHtml -match '&lt;script&gt;x' -and $escHtml -notmatch '<img src=x' -and $escHtml -notmatch '</pre><script>1') "Description, Remediation and Details markup is escaped in the report"
+    $copyCmds = @([regex]::Matches($escHtml, '<code class="ps-cmd"[^>]*>([^<]*)</code>') | ForEach-Object { $_.Groups[1].Value })
+    Assert-True ($copyCmds -contains "Disable-ScheduledTask -TaskName 'T' -TaskPath '\'" -and $copyCmds -contains "sfc /scannow" -and $copyCmds.Count -eq 2) "Copy commands cover the whole PowerShell command and stop at the sentence end" ($copyCmds -join " | ")
+    Assert-True ($escHtml -match 'href=.https://attack\.mitre\.org/techniques/T1059/001/') "MITRE sub-technique IDs link to the technique page"
+
     Write-TestHeader "IP Helpers"
     Assert-True ((Test-IPInCIDR "8.8.8.8" "0.0.0.0/0") -and (Test-IPInCIDR "20.1.2.3" "20.0.0.0/8") -and -not (Test-IPInCIDR "21.1.2.3" "20.0.0.0/8")) "Test-IPInCIDR handles /0 and /8"
     Assert-True ((Test-IPInCIDR "1.2.3.4" "1.2.3.4/32") -and -not (Test-IPInCIDR "1.2.3.5" "1.2.3.4/32")) "Test-IPInCIDR handles /32"
