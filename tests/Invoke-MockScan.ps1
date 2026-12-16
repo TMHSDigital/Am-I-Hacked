@@ -762,6 +762,47 @@ try {
     Assert-True (@($script:Findings | Where-Object { $_.Title -like "Brute Force:*" }).Count -eq 0 -and
                  @($script:Findings | Where-Object { $_.Title -eq "Failed Logins (24h): 12 attempts" }).Count -eq 1) "Failed logons without a source IP are not reported as brute force"
 
+    Write-TestHeader "Brute Force Thresholds"
+    $bfCases = @(@{ N = 9; Sev = $null }, @{ N = 10; Sev = "WARNING" }, @{ N = 49; Sev = "WARNING" }, @{ N = 50; Sev = "CRITICAL" })
+    $bfWrong = foreach ($bfCase in $bfCases) {
+        $script:BfCount = $bfCase.N
+        function Get-WinEvent {
+            param([string]$LogName, [string]$FilterXPath, [hashtable]$FilterHashtable, [int]$MaxEvents)
+            if ($FilterXPath -notmatch 'EventID=4625\]') { return }
+            foreach ($i in 1..$script:BfCount) {
+                $evt = [PSCustomObject]@{ TimeCreated = (Get-Date).AddMinutes(-$i) }
+                $evt | Add-Member -MemberType ScriptMethod -Name ToXml -Value { '<Event><EventData><Data Name="TargetUserName">bob</Data><Data Name="IpAddress">198.51.100.20</Data><Data Name="LogonType">3</Data><Data Name="SubStatus">0xc000006a</Data></EventData></Event>' }
+                $evt
+            }
+        }
+        $script:Findings = [System.Collections.ArrayList]::new()
+        Invoke-AccountsChecks *> $null
+        $bf = @($script:Findings | Where-Object { $_.RuleId -eq "AIH-ACCT-BRUTE-FORCE" })
+        $ok = if ($bfCase.Sev) { $bf.Count -eq 1 -and $bf[0].Severity -eq $bfCase.Sev } else { $bf.Count -eq 0 }
+        if (-not $ok) { "$($bfCase.N) failures: $(@($bf | ForEach-Object Severity) -join ',')" }
+    }
+    Assert-True (@($bfWrong).Count -eq 0) "Brute force: 9 failures from one IP is nothing, 10-49 WARNING, 50+ CRITICAL" (@($bfWrong) -join "; ")
+
+    Write-TestHeader "Credential Dump Artifacts"
+    function Get-WinEvent { }
+    $artLocal = Join-Path $testTempDir "artifact local"
+    $artTemp = Join-Path $artLocal "Temp"
+    New-Item -ItemType Directory -Path $artTemp -Force | Out-Null
+    $dmp = [System.IO.File]::Create((Join-Path $artTemp "lsass.dmp")); $dmp.SetLength(11MB); $dmp.Dispose()
+    "small" | Set-Content (Join-Path $artTemp "small.dmp")
+    "hive" | Set-Content (Join-Path $artTemp "SAM")
+    "ntds" | Set-Content (Join-Path $artTemp "ntds.dit")
+    $savedTemp = $env:TEMP; $savedLocal = $env:LOCALAPPDATA
+    try {
+        $env:TEMP = $artTemp; $env:LOCALAPPDATA = $artLocal
+        $script:Findings = [System.Collections.ArrayList]::new()
+        Invoke-AccountsChecks *> $null
+    } finally {
+        $env:TEMP = $savedTemp; $env:LOCALAPPDATA = $savedLocal
+    }
+    $artCounts = @("AIH-ACCT-MEMORY-DUMP", "AIH-ACCT-HIVE-COPY", "AIH-ACCT-NTDS-COPY") | ForEach-Object { $r = $_; "$r=$(@($script:Findings | Where-Object { $_.RuleId -eq $r -and "$($_.Key)" -like "$artTemp*" }).Count)" }
+    Assert-True (($artCounts -join ",") -eq "AIH-ACCT-MEMORY-DUMP=1,AIH-ACCT-HIVE-COPY=1,AIH-ACCT-NTDS-COPY=1") "A large .dmp, a SAM copy and an ntds.dit in TEMP are each reported once; a small .dmp is not" ($artCounts -join ",")
+
     Write-TestHeader "Security Log Access Denied"
     function Get-WinEvent { throw [System.UnauthorizedAccessException]::new("Attempted to perform an unauthorized operation.") }
     $script:Findings = [System.Collections.ArrayList]::new()
@@ -822,8 +863,17 @@ try {
     # 2. Stealer-pattern filename
     Write-TestHeader "Stealer Output Pattern"
     $stealerFile = Join-Path $env:TEMP "passwords.txt"
+    # The detection needs this exact name in TEMP: keep a user's own file aside and put it back afterwards
+    $stealerBackup = $null
+    if (Test-Path -LiteralPath $stealerFile) {
+        $stealerBackup = "$stealerFile.aih-backup-$(Get-Random)"
+        Move-Item -LiteralPath $stealerFile -Destination $stealerBackup
+    }
     "mock stealer output for testing" | Set-Content $stealerFile
-    $script:CleanupActions.Add({ Remove-Item $stealerFile -Force -ErrorAction SilentlyContinue }) | Out-Null
+    $script:CleanupActions.Add({
+        Remove-Item $stealerFile -Force -ErrorAction SilentlyContinue
+        if ($stealerBackup) { Move-Item -LiteralPath $stealerBackup -Destination $stealerFile -Force }
+    }) | Out-Null
     Write-Host "  [SETUP] Created: $stealerFile"
 
     # 3. Suspicious autorun entry (in a safe test-only location)
@@ -1037,7 +1087,8 @@ try {
         $ciOutputDir = Join-Path $testTempDir "reports_ci"
         New-Item -ItemType Directory -Path $ciOutputDir -Force | Out-Null
         $ciOutput = $null
-        $ciExit = 0
+        $ciExit = -1
+        $global:LASTEXITCODE = -1   # so a scan that never sets an exit code cannot pass on a stale one
         try {
             # *>&1 captures Write-Host (information stream) as well as errors
             $ciOutput = & "$repoRoot\AmIHacked.ps1" -OutputPath $ciOutputDir -Offline -CIMode -ExportJson *>&1
@@ -1286,13 +1337,9 @@ try {
         Assert-True (@($bpFindings | Where-Object { $_.Title -eq "Baseline File Not Found" }).Count -eq 1) "A -BaselinePath that does not exist is reported"
 
         Write-TestHeader "CIMode Exit Code"
-        if ($ciExit -ge 0 -and $ciExit -le 3) {
-            Write-Host "  [PASS] CIMode exit code is $ciExit (0=clean, 1=warning, 2=critical, 3=incomplete)" -ForegroundColor Green
-            $script:TestsPassed++
-        } else {
-            Write-Host "  [FAIL] CIMode exit code is $ciExit (expected 0, 1, 2 or 3)" -ForegroundColor Red
-            $script:TestsFailed++
-        }
+        # The scan ran with the mock IOCs in place, so it must report CRITICAL findings and exit 2
+        $expectedExit = if ($ciSummary) { (Get-ScanVerdict -Critical $ciSummary.critical -Warning $ciSummary.warning -CheckErrorCount @($ciSummary.checkErrors).Count).ExitCode } else { -99 }
+        Assert-True ($ciExit -eq 2 -and $ciExit -eq $expectedExit) "CIMode exit code is 2 for a scan with CRITICAL findings and matches the summary" "exit=$ciExit expected=$expectedExit"
     }
 } finally {
     # ── Cleanup (always runs, so a crash cannot leave the test Run keys behind) ──
