@@ -1378,7 +1378,9 @@ function Format-ByteSize {
 function Export-Baseline {
     param(
         [string]$OutputPath,
-        [string]$FilePath
+        [string]$FilePath,
+        # Verdict of the scan that created the baseline, stored so later comparisons can show it
+        [string]$Verdict = ""
     )
 
     try {
@@ -1393,6 +1395,7 @@ function Export-Baseline {
 
         $baseline = @{
             Timestamp = (Get-Date).ToString("o")
+            Verdict   = $Verdict
             Version   = $script:Version
 
             ListeningPorts = @(
@@ -1513,7 +1516,7 @@ function Compare-Baseline {
             }
         }
 
-        Write-Status "Baseline: $baselineWhen$baselineAge" -Color Gray
+        Write-Status "Baseline: $baselineWhen$baselineAge$(if ($old.Verdict) { ", created on a scan rated $($old.Verdict)" })" -Color $(if ($old.Verdict -and $old.Verdict -ne "CLEAN") { "Yellow" } else { "Gray" })
 
         $currentPorts = Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
             ForEach-Object { $_.LocalPort } | Sort-Object -Unique

@@ -31,6 +31,9 @@
     it is not used and a WARNING is raised.
 .PARAMETER CreateBaseline
     Export a baseline snapshot of the current system state. Run this on a known-clean system first.
+    Refused when the same scan found CRITICAL findings, unless -Force is given.
+.PARAMETER Force
+    With -CreateBaseline: create the baseline even though the scan found CRITICAL findings.
 .PARAMETER ExportJson
     Emit findings as a JSON file alongside the HTML report.
 .PARAMETER ExportSarif
@@ -62,6 +65,7 @@ param(
     [string]$BaselinePath,
     [string]$BaselineHash = "",
     [switch]$CreateBaseline,
+    [switch]$Force,
     [switch]$ExportJson,
     [switch]$ExportSarif,
     [switch]$VerboseOutput,
@@ -386,7 +390,11 @@ if ($ExportSarif) {
 # ── Baseline Snapshot (only when explicitly requested) ───────────────────────
 
 if ($CreateBaseline) {
-    if (-not (Export-Baseline -OutputPath $OutputPath)) {
+    $baselineCounts = Get-SeverityCounts $script:Findings
+    $baselineVerdict = (Get-ScanVerdict -Critical $baselineCounts.Critical -Warning $baselineCounts.Warning -CheckErrorCount $script:CheckErrors.Count).Verdict
+    if ($baselineCounts.Critical -gt 0 -and -not $Force) {
+        Write-Status "Baseline NOT created: this scan found $($baselineCounts.Critical) CRITICAL finding(s), and a baseline should only capture a known-clean system. Resolve them first, or re-run with -Force." -Color Red
+    } elseif (-not (Export-Baseline -OutputPath $OutputPath -Verdict $baselineVerdict)) {
         Write-Status "Baseline NOT created (see the error above)." -Color Red
     } elseif ($OutputPath -eq (Join-Path $PSScriptRoot "reports")) {
         Write-Status "Baseline created. Future scans will auto-compare against it." -Color Green

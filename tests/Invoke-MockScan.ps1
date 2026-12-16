@@ -1143,6 +1143,22 @@ try {
         Assert-True ($PSVersionTable.PSVersion.Major -ge 6 -or $cfgResults[0]) "A config.json that cannot be parsed makes the scan INCOMPLETE (exit 3)"
         Assert-True ($cfgResults[1]) "An explicit -ConfigPath that does not exist makes the scan INCOMPLETE (exit 3)"
 
+        Write-TestHeader "No Baseline From A Compromised Scan"
+        $cbDir = Join-Path $testTempDir "reports_cb"
+        New-Item -ItemType Directory -Path $cbDir -Force | Out-Null
+        # A Defender exclusion of a whole drive is CRITICAL: mock it so the scan is COMPROMISED
+        function Get-MpPreference { [PSCustomObject]@{ ExclusionPath = @("C:\"); ExclusionProcess = @(); ExclusionExtension = @() } }
+        try {
+            $cbOut = & "$repoRoot\AmIHacked.ps1" -OutputPath $cbDir -Offline -CIMode -CreateBaseline -Modules FileSystem -SkipModules Baseline *>&1 | Out-String
+            $cbRefused = -not (Test-Path (Join-Path $cbDir "baseline_latest.json")) -and $cbOut -match "Baseline NOT created"
+            & "$repoRoot\AmIHacked.ps1" -OutputPath $cbDir -Offline -CIMode -CreateBaseline -Force -Modules FileSystem -SkipModules Baseline *>&1 | Out-Null
+        } finally {
+            Remove-Item Function:\Get-MpPreference
+        }
+        $cbBaseline = Join-Path $cbDir "baseline_latest.json"
+        Assert-True $cbRefused "-CreateBaseline is refused when the scan found CRITICAL findings"
+        Assert-True ((Test-Path $cbBaseline) -and (Read-JsonFile $cbBaseline).Verdict -eq "COMPROMISED") "-CreateBaseline -Force creates it and records the verdict"
+
         Write-TestHeader "Documented CI Summary Recipe"
         # Exactly the recipe in README.md / CLAUDE.md: 2>&1 capture, split on the delimiter
         $recipeDir = Join-Path $testTempDir "reports_recipe"

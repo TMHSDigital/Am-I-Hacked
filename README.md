@@ -72,7 +72,7 @@ The report opens in your browser when the scan finishes, usually in under a minu
 
 Baselines enable **change detection**, the most useful signal for catching compromises. New ports, services, accounts, autorun entries, scheduled tasks (including changed task actions), and Defender exclusions are flagged against your snapshot.
 
-> Baselines are only written when you pass `-CreateBaseline`. A scan of a compromised system never overwrites your clean baseline.
+> Baselines are only written when you pass `-CreateBaseline`. A scan of a compromised system never overwrites your clean baseline, and `-CreateBaseline` refuses to snapshot a scan that found CRITICAL findings unless you add `-Force`.
 > Anything with write access to the `reports` folder could still edit it, so keep the SHA-256 printed by `-CreateBaseline` (or a copy of the baseline) on removable or remote storage and pass it back with `-BaselineHash`. Scans also report an INFO when the baseline file was modified after it was created.
 
 </details>
@@ -203,7 +203,8 @@ If it's a false positive, add a [suppression](#suppressing-false-positives) and 
 | `-ConfigPath` | Path to `config.json` (default: `.\config\config.json`) |
 | `-Offline` | Disable all external API calls |
 | `-BaselinePath` | Path to a specific baseline JSON |
-| `-CreateBaseline` | Snapshot current system state (prints the baseline's SHA-256) |
+| `-CreateBaseline` | Snapshot current system state (prints the baseline's SHA-256); refused when the scan found CRITICAL findings |
+| `-Force` | With `-CreateBaseline`: create the baseline anyway (its verdict is recorded and shown on later comparisons) |
 | `-BaselineHash` | SHA-256 printed by `-CreateBaseline`; the baseline is ignored with a WARNING if it no longer matches |
 | `-ExportJson` | Emit findings as JSON alongside HTML (each finding has a stable `RuleId` and `Key`) |
 | `-ExportSarif` | Also write a SARIF 2.1.0 log for SARIF viewers and CI tools (rule IDs, severity levels, fingerprints) |
