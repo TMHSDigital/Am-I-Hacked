@@ -800,6 +800,21 @@ try {
         Assert-True ($failSummary.verdict -eq "INCOMPLETE" -and $failExit -eq 3 -and $failSummary.incomplete -and @($failSummary.checkErrors) -contains "Processes/Process inventory") "A failed process inventory query gives verdict INCOMPLETE and exit code 3" "verdict=$($failSummary.verdict) exit=$failExit errors=$(@($failSummary.checkErrors) -join ',')"
         Assert-True (($failOut -join "`n") -notmatch "System appears clean") "An incomplete scan never prints 'System appears clean'"
 
+        Write-TestHeader "Check Error Isolation"
+        $isoDir = Join-Path $testTempDir "reports_iso"
+        New-Item -ItemType Directory -Path $isoDir -Force | Out-Null
+        function Get-DnsClientServerAddress { throw "mock DNS failure" }
+        try {
+            $isoOut = & "$repoRoot\AmIHacked.ps1" -OutputPath $isoDir -Offline -CIMode -Modules Network -SkipModules Baseline *>&1
+        } finally {
+            Remove-Item Function:\Get-DnsClientServerAddress
+        }
+        $isoText = $isoOut -join "`n"
+        $isoSummary = $null
+        try { $isoSummary = ($isoText -split "---AMIHACKED-SUMMARY-JSON---")[-1].Trim() | ConvertFrom-Json } catch {}
+        Assert-True (@($isoSummary.checkErrors) -contains "Network/DNS Configuration") "A check that throws is recorded as a check error" "errors=$(@($isoSummary.checkErrors) -join ',')"
+        Assert-True ($isoText -match "Checking hosts file" -and $isoText -match "Checking Windows Firewall status") "Checks after the failing one still run"
+
         Write-TestHeader "Documented CI Summary Recipe"
         # Exactly the recipe in README.md / CLAUDE.md: 2>&1 capture, split on the delimiter
         $recipeDir = Join-Path $testTempDir "reports_recipe"
