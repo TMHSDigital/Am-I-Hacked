@@ -375,9 +375,9 @@ Suppressed findings are dropped before they're printed or stored. The count stil
 | `AbuseIPDBMaxChecks` | `int` | Max IPs to check against AbuseIPDB per scan (default: 30) |
 | `MaxVTLookups` | `int` | Max file hashes to check against VirusTotal per scan (default: 4) |
 | `CimTimeoutSeconds` | `int` | Seconds before a WMI/CIM query gives up and the check is reported as failed (default: 60) |
-| `AccountMaxAgeDays` | `int` | Flag accounts created within N days |
-| `FileSystemMaxAgeDays` | `int` | Flag recently modified system executables |
-| `MaxEventLogEntries` | `int` | Max events to scan per log |
+| `AccountMaxAgeDays` | `int` | Flag accounts created within N days (default: 7) |
+| `FileSystemMaxAgeDays` | `int` | Flag system executables modified within N days (default: 3) |
+| `MaxEventLogEntries` | `int` | Max events to scan per log (default: 1000) |
 
 </details>
 

@@ -47,7 +47,6 @@ function Test-RecentSystemBinary {
     )
 
     $cutoffDate = (Get-Date).AddDays(-$maxAgeDays)
-    $suspiciousSystemFiles = [System.Collections.ArrayList]::new()
 
     foreach ($dir in $systemDirs) {
         if (-not (Test-Path $dir)) { continue }
@@ -60,8 +59,6 @@ function Test-RecentSystemBinary {
                 $sig = Get-FileSignature -FilePath $file.FullName
                 if (Test-SignatureUnknown $sig) { continue }
                 if (-not $sig -or $sig.Status -ne "Valid") {
-                    $suspiciousSystemFiles.Add($file) | Out-Null
-
                     Add-Finding -Severity "CRITICAL" -Category "FileSystem" `
                         -RuleId "AIH-FS-MODIFIED-SYSTEM-EXE" -Key "$($file.FullName)" `
                         -Title "Modified Unsigned System Exe: $($file.Name)" `
@@ -153,7 +150,7 @@ function Test-TempFile {
                     $sig = Get-FileSignature -FilePath $file.FullName
                     $versionInfo = Get-FileVersionInfo -FilePath $file.FullName
 
-                    $isTrustedSigner = Test-IsTrustedSigner -Signature $sig -VersionInfo $versionInfo
+                    $isTrustedSigner = Test-IsTrustedSigner -Signature $sig
                     $hasValidSig = $sig -and $sig.Status -eq "Valid"
                     $sigUnknown = Test-SignatureUnknown $sig
 

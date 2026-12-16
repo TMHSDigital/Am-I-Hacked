@@ -247,6 +247,16 @@ try {
     Assert-True ($copyCmds -contains "Disable-ScheduledTask -TaskName 'T' -TaskPath '\'" -and $copyCmds -contains "sfc /scannow" -and $copyCmds.Count -eq 2) "Copy commands cover the whole PowerShell command and stop at the sentence end" ($copyCmds -join " | ")
     Assert-True ($escHtml -match 'href=.https://attack\.mitre\.org/techniques/T1059/001/') "MITRE sub-technique IDs link to the technique page"
 
+    Write-TestHeader "Category Names In Report"
+    $catFindings = [System.Collections.ArrayList]::new()
+    $catFindings.Add([PSCustomObject]@{ Severity = "INFO"; Category = "Process"; Title = "c1"; Description = "d"; Remediation = ""; Details = $null; MITRE = @() }) | Out-Null
+    $catFindings.Add([PSCustomObject]@{ Severity = "INFO"; Category = "<b>Custom</b>"; Title = "c2"; Description = "d"; Remediation = ""; Details = $null; MITRE = @() }) | Out-Null
+    $catReport = Join-Path $testTempDir "unit_categories.html"
+    Generate-HtmlReport -Findings $catFindings -SystemInfo @{ ComputerName = "U"; UserName = "u"; Domain = "u"; OSVersion = "u"; OSBuild = "0"; PSVersion = "5.1"; IsAdmin = $false; ScanTime = (Get-Date) } `
+        -OutputFile $catReport -Duration ([timespan]::FromSeconds(1)) -Version "test" *> $null
+    $catHtml = Get-Content $catReport -Raw
+    Assert-True ($script:CategoryDisplayNames["Process"] -eq "Process & Service Analysis" -and $catHtml -match "Process &amp; Service Analysis" -and $catHtml -notmatch "&amp;amp;" -and $catHtml -notmatch "<b>Custom" -and $catHtml -match "&lt;b&gt;Custom") "Category names are plain text and HTML-encoded once in the report"
+
     Write-TestHeader "IP Helpers"
     Assert-True ((Test-IPInCIDR "8.8.8.8" "0.0.0.0/0") -and (Test-IPInCIDR "20.1.2.3" "20.0.0.0/8") -and -not (Test-IPInCIDR "21.1.2.3" "20.0.0.0/8")) "Test-IPInCIDR handles /0 and /8"
     Assert-True ((Test-IPInCIDR "1.2.3.4" "1.2.3.4/32") -and -not (Test-IPInCIDR "1.2.3.5" "1.2.3.4/32")) "Test-IPInCIDR handles /32"

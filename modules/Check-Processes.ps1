@@ -163,7 +163,6 @@ function Invoke-ProcessesChecks {
             $env:TEMP,
             $env:TMP,
             "$env:LOCALAPPDATA\Temp",
-            "$env:APPDATA\Local\Temp",
             "$env:USERPROFILE\AppData\Local\Temp",
             "$env:SystemRoot\Temp"
         ) + @(Get-UserFolder Downloads) | Where-Object { $_ } | Sort-Object -Unique
@@ -177,7 +176,7 @@ function Invoke-ProcessesChecks {
                     $sig = Get-FileSignature -FilePath $proc.ExecutablePath
                     $versionInfo = Get-FileVersionInfo -FilePath $proc.ExecutablePath
 
-                    if (Test-IsTrustedSigner -Signature $sig -VersionInfo $versionInfo) {
+                    if (Test-IsTrustedSigner -Signature $sig) {
                         $severity = "INFO"
                         $title = "Trusted Signed Process in Temp: $($proc.Name)"
                     } elseif ($versionInfo -and (Test-IsTrustedCompany $versionInfo.CompanyName)) {

@@ -19,11 +19,11 @@ $script:RunKeyPaths = @(
 )
 
 $script:CategoryDisplayNames = @{
-    "Process"        = "Process &amp; Service Analysis"
+    "Process"        = "Process & Service Analysis"
     "Network"        = "Network Indicators"
-    "Account"        = "Account &amp; Authentication"
+    "Account"        = "Account & Authentication"
     "FileSystem"     = "File System Red Flags"
-    "DefenseEvasion" = "Defense Evasion &amp; Anti-Forensics"
+    "DefenseEvasion" = "Defense Evasion & Anti-Forensics"
     "Baseline"       = "Baseline Comparison"
 }
 
@@ -1035,7 +1035,7 @@ function Invoke-VirusTotalLookups {
 
     foreach ($file in $Files) {
         if ($checked -ge $MaxLookups) {
-            Write-Status "VirusTotal rate limit reached. Remaining files skipped." -Color Yellow
+            Write-Status "MaxVTLookups ($MaxLookups) reached. Remaining files skipped." -Color Yellow
             break
         }
 
@@ -1382,7 +1382,7 @@ function Test-IsTrustedCompany {
 
 function Test-IsTrustedSigner {
     <# Only safe downgrade path: valid digital signature from a trusted company #>
-    param($Signature, $VersionInfo)
+    param($Signature)
     if (-not $Signature -or $Signature.Status -ne "Valid") { return $false }
     $signerSubject = $Signature.SignerCertificate.Subject
     if (-not $signerSubject) { return $false }

@@ -77,7 +77,7 @@ function Generate-HtmlReport {
         $catWarn = $catCounts.Warning
         $catInfo = $catCounts.Info
 
-        $catDisplayName = if ($script:CategoryDisplayNames.ContainsKey($cat.Name)) { $script:CategoryDisplayNames[$cat.Name] } else { $cat.Name }
+        $catDisplayName = [System.Net.WebUtility]::HtmlEncode($(if ($script:CategoryDisplayNames.ContainsKey($cat.Name)) { $script:CategoryDisplayNames[$cat.Name] } else { $cat.Name }))
 
         $findingsHtml += @"
         <div class="category-section">
@@ -177,7 +177,7 @@ function Generate-HtmlReport {
             $catInfoC  = $catCountsC.Info
             $catTotalC = $cat.Count
 
-            $catChartName = if ($script:CategoryDisplayNames.ContainsKey($cat.Name)) { $script:CategoryDisplayNames[$cat.Name] } else { $cat.Name }
+            $catChartName = [System.Net.WebUtility]::HtmlEncode($(if ($script:CategoryDisplayNames.ContainsKey($cat.Name)) { $script:CategoryDisplayNames[$cat.Name] } else { $cat.Name }))
 
             $critPct = if ($maxCatCount -gt 0) { [math]::Round(($catCritC / $maxCatCount) * 100, 1) } else { 0 }
             $warnPct = if ($maxCatCount -gt 0) { [math]::Round(($catWarnC / $maxCatCount) * 100, 1) } else { 0 }
