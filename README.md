@@ -369,7 +369,7 @@ Suppressed findings are dropped before they're printed or stored. The count stil
 |-----|------|-------------|
 | `ProcessWhitelist` | `string[]` | Process names to skip during signature checks |
 | `ServiceWhitelist` | `string[]` | Service names to skip |
-| `TrustedIPs` | `string[]` | IPs/CIDRs that won't be flagged |
+| `TrustedIPs` | `string[]` | IPs/CIDRs that won't be flagged (empty by default; add only ranges you control, since provider ranges include addresses anyone can rent) |
 | `TrustedPorts` | `int[]` | Expected listening ports (affects listener checks only) |
 | `CommonRemotePorts` | `int[]` | Remote ports below 1024 that outbound connections may use without a "Connection on Uncommon Port" warning |
 | `TrustedCompanies` | `string[]` | Vendor names for trust verification |

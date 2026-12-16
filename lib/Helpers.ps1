@@ -729,12 +729,8 @@ function Get-DefaultConfig {
 
         ServiceWhitelist = @()
 
-        TrustedIPs = @(
-            "13.107.0.0/16",
-            "20.0.0.0/8",
-            "23.0.0.0/8",
-            "104.0.0.0/8"
-        )
+        # Empty by default: broad provider ranges include addresses anyone can rent. Add your own known-good ranges.
+        TrustedIPs = @()
 
         TrustedPorts = @(135, 139, 445, 5040, 7680, 5432, 5357, 2179, 8811, 3306, 6379, 27017, 8080, 8443, 3000, 5000, 5500, 8000)
 
@@ -1487,6 +1483,18 @@ function Test-IsTrustedSigner {
     if (-not $script:Config.TrustedCompanies) { return $false }
     foreach ($trusted in $script:Config.TrustedCompanies) {
         if ($signerSubject -like "*$trusted*") { return $true }
+    }
+    return $false
+}
+
+function Test-IsHostInDomains {
+    <# Whether a host name equals one of the domains or is a subdomain of it (example.com matches a.example.com, not evilexample.com). #>
+    param([string]$HostName, [string[]]$Domains)
+    if (-not $HostName) { return $false }
+    $h = $HostName.TrimEnd('.').ToLowerInvariant()
+    foreach ($d in $Domains) {
+        $d = $d.Trim('.').ToLowerInvariant()
+        if ($h -eq $d -or $h.EndsWith(".$d")) { return $true }
     }
     return $false
 }

@@ -840,8 +840,8 @@ function Test-BitsJob {
     try {
         $bitsJobs = Get-BitsTransfer -AllUsers -ErrorAction SilentlyContinue
         if ($bitsJobs) {
-            $knownUpdateUrls = @("mozilla\.org", "mozilla\.com", "mozilla\.net", "google\.com", "googleapis\.com", "microsoft\.com", "windowsupdate\.com", "\.windows\.com", "\.edge\.microsoft\.com", "\.download\.prss\.microsoft\.com")
-            $knownPattern = ($knownUpdateUrls -join "|")
+            # Matched against the URL's host only: the domain itself or a subdomain of it, never a substring of the URL
+            $knownUpdateDomains = @("mozilla.org", "mozilla.com", "mozilla.net", "google.com", "googleapis.com", "microsoft.com", "windowsupdate.com", "windows.com")
             $seenJobs = @{}
 
             foreach ($job in $bitsJobs) {
@@ -856,7 +856,10 @@ function Test-BitsJob {
                 $url = $job.FileList | ForEach-Object { $_.RemoteName } | Select-Object -First 1
                 if (-not $url) { $url = "" }
 
-                if ($url -and $url -notmatch $knownPattern) {
+                $urlHost = $null
+                $parsedUrl = $null
+                if ($url -and [uri]::TryCreate($url, [UriKind]::Absolute, [ref]$parsedUrl)) { $urlHost = $parsedUrl.Host }
+                if ($url -and -not (Test-IsHostInDomains -HostName $urlHost -Domains $knownUpdateDomains)) {
                     $suspicious = $true
                     $severity = "WARNING"
                     $reasons += "Non-standard URL"

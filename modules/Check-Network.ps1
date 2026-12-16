@@ -90,8 +90,12 @@ function Invoke-NetworkChecks {
                         $dnsResult = Resolve-DnsName $ip -DnsOnly -QuickTimeout -ErrorAction SilentlyContinue | Select-Object -First 1
                         if ($dnsResult -and $dnsResult.NameHost) {
                             $resolvedHost = $dnsResult.NameHost
-                            if (Test-IsTrustedDomain $resolvedHost) {
-                                $severity = "INFO"
+                            # Whoever controls an IP block sets its PTR name, so a trusted-looking name only counts when it
+                            # resolves back to the same address (forward-confirmed reverse DNS)
+                            if ((Test-IsTrustedDomain $resolvedHost) -and $dnsLookups -lt 20) {
+                                $dnsLookups++
+                                $forward = @(Resolve-DnsName $resolvedHost -DnsOnly -QuickTimeout -ErrorAction SilentlyContinue | ForEach-Object { "$($_.IPAddress)" } | Where-Object { $_ })
+                                if ($forward -contains $ip) { $severity = "INFO" } else { $resolvedHost = "$resolvedHost (unconfirmed: does not resolve back to $ip)" }
                             }
                         }
                     } catch {

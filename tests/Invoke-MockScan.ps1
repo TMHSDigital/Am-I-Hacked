@@ -976,6 +976,12 @@ try {
     }
     Assert-True (@($script:Findings | Where-Object { $_.RuleId -eq "AIH-FS-WINLOGON-USERINIT" }).Count -eq 0) "Default Userinit on a D: system drive is not flagged" (($script:Findings | ForEach-Object Title) -join ", ")
 
+    Write-TestHeader "Update Host Matching"
+    Assert-True ((Test-IsHostInDomains "download.windowsupdate.com" @("windowsupdate.com")) -and (Test-IsHostInDomains "google.com" @("google.com")) -and
+                 -not (Test-IsHostInDomains "evilgoogle.com" @("google.com")) -and -not (Test-IsHostInDomains "google.com.example.net" @("google.com")) -and
+                 -not (Test-IsHostInDomains "" @("google.com"))) "Update hosts match a domain or its subdomains only, not look-alike names"
+    Assert-True (@((Get-DefaultConfig).TrustedIPs).Count -eq 0) "No IP ranges are trusted by default"
+
     Write-TestHeader "Temp Scan Walks Each Folder Once"
     $fakeLocal = Join-Path $testTempDir "fake local appdata"
     $fakeTemp = Join-Path $fakeLocal "Temp"
@@ -1641,6 +1647,27 @@ try {
         Assert-True ($abuseResults["401"] -and $abuseResults["429"]) "HTTP 401 and 429 stop AbuseIPDB lookups after one request and are reported"
         Assert-True ($abuseResults["unreachable"]) "An unreachable AbuseIPDB stops after 3 failed requests and is reported"
         Assert-True ($abuseProbe.Timeout -gt 0 -and $abuseProbe.Timeout -le 30) "AbuseIPDB requests set a short timeout" "TimeoutSec=$($abuseProbe.Timeout)"
+
+        Write-TestHeader "Reverse DNS Must Resolve Back"
+        $ptrProbe = @{ Fwd = "203.0.113.200" }   # a harness hashtable: $script: inside the mock would be the scan's scope
+        function Get-NetTCPConnection { [CmdletBinding()] param([string]$State) if ($State) { return }; 1..6 | ForEach-Object { [PSCustomObject]@{ State = "Established"; RemoteAddress = "198.51.100.66"; RemotePort = 443; LocalAddress = "10.0.0.2"; LocalPort = 50000 + $_; OwningProcess = $PID } } }
+        function Resolve-DnsName { [CmdletBinding()] param([Parameter(Position = 0)]$Name, [switch]$DnsOnly, [switch]$QuickTimeout)
+            if ("$Name" -eq "198.51.100.66") { [PSCustomObject]@{ NameHost = "edge.microsoft.com" } } else { [PSCustomObject]@{ IPAddress = $ptrProbe.Fwd } } }
+        $ptrDir = Join-Path $testTempDir "reports_ptr"
+        New-Item -ItemType Directory -Path $ptrDir -Force | Out-Null
+        $ptrSev = @{}
+        try {
+            foreach ($fwd in @("203.0.113.200", "198.51.100.66")) {
+                $ptrProbe.Fwd = $fwd
+                Get-ChildItem $ptrDir -Filter "*.json" | Remove-Item -Force
+                & "$repoRoot\AmIHacked.ps1" -OutputPath $ptrDir -CIMode -ExportJson -Modules Network -SkipModules Baseline *>&1 | Out-Null
+                $pj = Get-ChildItem $ptrDir -Filter "AmIHacked_*.json" | Select-Object -First 1
+                $ptrSev[$fwd] = if ($pj) { @((Get-Content $pj.FullName -Raw | ConvertFrom-Json).Findings | Where-Object { $_.RuleId -eq "AIH-NET-HIGH-CONNECTION-COUNT" } | ForEach-Object Severity) -join "," } else { "" }
+            }
+        } finally {
+            Remove-Item Function:\Get-NetTCPConnection, Function:\Resolve-DnsName
+        }
+        Assert-True ($ptrSev["203.0.113.200"] -eq "WARNING" -and $ptrSev["198.51.100.66"] -eq "INFO") "A trusted-looking PTR name lowers severity only when it resolves back to the same address" "unconfirmed=$($ptrSev['203.0.113.200']) confirmed=$($ptrSev['198.51.100.66'])"
 
         Write-TestHeader "Check Error Isolation"
         $isoDir = Join-Path $testTempDir "reports_iso"
