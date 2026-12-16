@@ -25,6 +25,7 @@ jobs:
     name: Publish GitHub release
     needs: checks
     runs-on: windows-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:
