@@ -674,6 +674,9 @@ try {
     function Get-LocalGroupMember { }
     Assert-True (@($adminFallback | Where-Object { "$($_.SID)" -match '-500$' }).Count -eq 1) "When Get-LocalGroupMember fails, Administrators members are still listed (via ADSI)" (($adminFallback | ForEach-Object { "$($_.ObjectClass) $($_.SID)" }) -join ", ")
 
+    Write-TestHeader "LSA Protection Values"
+    Assert-True ((Test-LsaProtectionEnabled 1) -and (Test-LsaProtectionEnabled 2) -and -not (Test-LsaProtectionEnabled 0) -and -not (Test-LsaProtectionEnabled $null)) "RunAsPPL 1 and 2 count as enabled; 0 and missing do not"
+
     Write-TestHeader "RDP Logon Query"
     # Mock Get-WinEvent: return RDP events only when the query itself filters LogonType 10.
     function Get-WinEvent {

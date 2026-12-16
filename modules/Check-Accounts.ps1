@@ -5,6 +5,12 @@ Category: Security
 Author: Am I Hacked Project
 #>
 
+function Test-LsaProtectionEnabled {
+    <# RunAsPPL 1 (with UEFI lock) and 2 (without UEFI lock) both mean LSASS runs as a protected process. #>
+    param($Value)
+    return ("$Value" -in @("1", "2"))
+}
+
 function Get-LocalAdminMember {
     <#
         Members of the local Administrators group (by SID S-1-5-32-544). Get-LocalGroupMember fails outright when
@@ -331,7 +337,8 @@ function Invoke-AccountsChecks {
 
         try {
             $lsaPPL = Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\Lsa" -Name "RunAsPPL" -ErrorAction SilentlyContinue
-            if (-not $lsaPPL -or $lsaPPL.RunAsPPL -ne 1) {
+            # 1 = enabled with a UEFI lock, 2 = enabled without it (Windows 11 22H2+ default)
+            if (-not (Test-LsaProtectionEnabled $lsaPPL.RunAsPPL)) {
                 Add-Finding -Severity "INFO" -Category "Account" `
                     -RuleId "AIH-ACCT-LSA-PROTECTION" `
                     -Title "LSA Protection Not Enabled" `
