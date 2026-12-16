@@ -5,6 +5,42 @@ Category: Security
 Author: Am I Hacked Project
 #>
 
+function Get-ProfileSuspiciousPattern {
+    <#
+        Patterns in a PowerShell profile that point to injected download, decode or execution code. Lines of
+        well-known prompt and shell tools (oh-my-posh, starship, zoxide, ...) that use Invoke-Expression to load
+        their init script are ignored, and plain words such as "Download" or "hidden" no longer match on their own.
+    #>
+    param([string]$Content)
+    $patterns = @(
+        '\bIEX\b',
+        'Invoke-Expression',
+        '(?:^|[\s"''])-(?:e|ec|enc|encodedcommand)\s',
+        'Net\.WebClient',
+        '-WindowStyle\s+Hidden',
+        '-(?:ExecutionPolicy|ep|exec)\s+Bypass',
+        'New-Object\s+System\.Net',
+        'DownloadString',
+        'DownloadFile',
+        'DownloadData',
+        'Invoke-WebRequest',
+        'Invoke-RestMethod',
+        'Start-BitsTransfer',
+        'FromBase64String'
+    )
+    $initTools = '(?:oh-my-posh|starship|zoxide|fnm|mise|rtx|thefuck|atuin|carapace|posh-git|winget|gh|kubectl|helm|az|conda)'
+    # A known tool's init/completion line is ignored only when it has none of the download/decode markers
+    $lines = @($Content -split "\r?\n" | Where-Object {
+        $_ -notmatch '^\s*#' -and -not (
+            $_ -match "(?i)\b$initTools(?:\.exe)?\b" -and
+            $_ -match '(?i)\b(?:init|completion|hook|activate)\b' -and
+            $_ -notmatch '(?i)https?://|WebClient|Net\.|FromBase64|Download|BitsTransfer|\biwr\b|\birm\b|Invoke-WebRequest|Invoke-RestMethod|;|(?:^|[\s"''])-(?:e|ec|enc|encodedcommand)\s'
+        )
+    })
+    $code = $lines -join "`n"
+    return @($patterns | Where-Object { $code -match $_ })
+}
+
 function Invoke-DefenseEvasionChecks {
 
     # ── 1. Cleared Event Logs ────────────────────────────────────────────
@@ -310,33 +346,13 @@ function Invoke-DefenseEvasionChecks {
                 }
             }
 
-            $suspiciousPatterns = @(
-                'Download',
-                'IEX\b',
-                'Invoke-Expression',
-                '\-[Ee]nc\b',
-                '\-EncodedCommand',
-                'Net\.WebClient',
-                'Start-Process\s+.*-WindowStyle\s+Hidden',
-                '[Hh]idden',
-                '[Bb]ypass',
-                'New-Object\s+System\.Net',
-                'DownloadString',
-                'DownloadFile',
-                'Invoke-WebRequest',
-                'Invoke-RestMethod',
-                'bitstransfer',
-                'FromBase64String'
-            )
-            $combinedPattern = ($suspiciousPatterns -join '|')
-
             foreach ($profile in $profilePaths) {
                 if (-not $profile.Path -or -not (Test-Path $profile.Path)) { continue }
 
                 $content = Get-Content $profile.Path -Raw -ErrorAction SilentlyContinue
                 if (-not $content) { continue }
 
-                $matched = $suspiciousPatterns | Where-Object { $content -match $_ }
+                $matched = @(Get-ProfileSuspiciousPattern -Content $content)
                 if ($matched) {
                     $fileInfo = Get-Item $profile.Path -ErrorAction SilentlyContinue
                     Add-Finding -Severity "WARNING" -Category "DefenseEvasion" `
