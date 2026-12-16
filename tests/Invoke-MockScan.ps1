@@ -285,16 +285,19 @@ try {
         [PSCustomObject]@{ State = "Listen"; LocalAddress = "::"; LocalPort = 4444; OwningProcess = 900 }
         [PSCustomObject]@{ State = "Listen"; LocalAddress = "0.0.0.0"; LocalPort = 6123; OwningProcess = 900 }
         [PSCustomObject]@{ State = "Listen"; LocalAddress = "127.0.0.1"; LocalPort = 6124; OwningProcess = 900 }
-        [PSCustomObject]@{ State = "Listen"; LocalAddress = "0.0.0.0"; LocalPort = 7777; OwningProcess = 900 }
+        [PSCustomObject]@{ State = "Listen"; LocalAddress = "0.0.0.0"; LocalPort = 7777; OwningProcess = 902 }
+        [PSCustomObject]@{ State = "Listen"; LocalAddress = "0.0.0.0"; LocalPort = 8080; OwningProcess = 900 }
+        [PSCustomObject]@{ State = "Listen"; LocalAddress = "192.168.1.20"; LocalPort = 6125; OwningProcess = 900 }
         [PSCustomObject]@{ State = "Listen"; LocalAddress = "0.0.0.0"; LocalPort = 5985; OwningProcess = 4 }
     )
     $script:AbuseScores = @{ "203.0.113.7" = 49; "203.0.113.8" = 50; "203.0.113.9" = 80 }
     $script:AbuseCalls = 0
     function Get-NetTCPConnection { [CmdletBinding()] param([string]$State) if ($State -eq "Listen") { $script:MockListen } else { $script:MockConns } }
-    function Get-CimInstance { [CmdletBinding()] param([Parameter(Position = 0)][string]$ClassName) if ($ClassName -eq "Win32_Process") { [PSCustomObject]@{ ProcessId = 900; Name = "agent.exe"; ExecutablePath = "C:\X\agent.exe" } } }
+    function Get-CimInstance { [CmdletBinding()] param([Parameter(Position = 0)][string]$ClassName) if ($ClassName -eq "Win32_Process") { [PSCustomObject]@{ ProcessId = 902; Name = "signed.exe"; ExecutablePath = (Join-Path $env:ProgramFiles "Vendor\signed.exe") }; [PSCustomObject]@{ ProcessId = 900; Name = "agent.exe"; ExecutablePath = "C:\X\agent.exe" } } }
     function Resolve-DnsName { [CmdletBinding()] param([Parameter(Position = 0)]$Name, [switch]$DnsOnly, [switch]$QuickTimeout) }
     function Get-DnsClientServerAddress { [CmdletBinding()] param() [PSCustomObject]@{ InterfaceAlias = "Ethernet"; ServerAddresses = @("203.0.113.53", "8.8.8.8") }; [PSCustomObject]@{ InterfaceAlias = "Wi-Fi"; ServerAddresses = @("203.0.113.53", "fe80::1") } }
     function Get-NetFirewallProfile { [CmdletBinding()] param() [PSCustomObject]@{ Name = "Domain"; Enabled = $true }; [PSCustomObject]@{ Name = "Public"; Enabled = $false } }
+    function Get-FileSignature { param([string]$FilePath) [PSCustomObject]@{ Status = $(if ($FilePath -like "$env:ProgramFiles*") { "Valid" } else { "NotSigned" }); SignerCertificate = $null } }
     function Invoke-RestMethod { [CmdletBinding()] param($Uri, $Headers, $Method, $Body, [int]$TimeoutSec) $script:AbuseCalls++; [PSCustomObject]@{ data = [PSCustomObject]@{ abuseConfidenceScore = $script:AbuseScores[$Body.ipAddress]; totalReports = 3; isp = "x"; countryCode = "XX" } } }
     try {
         $script:OfflineMode = $false
@@ -306,7 +309,8 @@ try {
         Invoke-NetworkChecks *> $null
         $offlineCalls = $script:AbuseCalls
     } finally {
-        Remove-Item Function:\Get-NetTCPConnection, Function:\Get-CimInstance, Function:\Resolve-DnsName, Function:\Get-DnsClientServerAddress, Function:\Get-NetFirewallProfile, Function:\Invoke-RestMethod
+        Remove-Item Function:\Get-NetTCPConnection, Function:\Get-CimInstance, Function:\Resolve-DnsName, Function:\Get-DnsClientServerAddress, Function:\Get-NetFirewallProfile, Function:\Invoke-RestMethod, Function:\Get-FileSignature
+        . "$repoRoot\lib\Helpers.ps1"
         $script:Config = $savedNetCfg; $script:OfflineMode = $savedOffline
     }
     $nf = { param($r) @($onlineFindings | Where-Object { $_.RuleId -eq $r }) }
@@ -318,7 +322,8 @@ try {
     $l4444 = @($listen | Where-Object { $_.Key -like "4444|*" })
     Assert-True ($l4444.Count -eq 1 -and $l4444[0].Severity -eq "CRITICAL" -and ((@("$($l4444[0].Details.LocalAddresses)" -split ", " | Sort-Object) -join ",") -eq "::,0.0.0.0") -and
                  @($listen | Where-Object { $_.Key -like "6123|*" -and $_.Severity -eq "WARNING" }).Count -eq 1 -and
-                 @($listen | Where-Object { $_.Key -like "6124|*" -or $_.Key -like "7777|*" }).Count -eq 0) "Listeners: backdoor port CRITICAL (0.0.0.0 and :: merged), other all-interface port WARNING, loopback and trusted ports ignored" (($listen | ForEach-Object { "$($_.Key)=$($_.Severity)" }) -join ", ")
+                 @($listen | Where-Object { $_.Key -like "6124|*" -or $_.Key -like "7777|*" }).Count -eq 0 -and
+                 @($listen | Where-Object { $_.Key -eq "8080|agent.exe" }).Count -eq 1 -and @($listen | Where-Object { $_.Key -eq "6125|agent.exe" }).Count -eq 1) "Listeners: backdoor port CRITICAL (0.0.0.0 and :: merged), others WARNING including a LAN-address bind and a common port held by an unsigned program; loopback and a trusted port held by a signed installed program ignored" (($listen | ForEach-Object { "$($_.Key)=$($_.Severity)" }) -join ", ")
     Assert-True (@(& $nf "AIH-NET-REMOTE-ACCESS-LISTENER" | Where-Object { $_.Key -eq "5985" -and $_.Severity -eq "WARNING" }).Count -eq 1) "A WinRM listener on 5985 is reported"
     $dnsF = @(& $nf "AIH-NET-UNUSUAL-DNS-SERVER")
     Assert-True ($dnsF.Count -eq 1 -and $dnsF[0].Key -eq "203.0.113.53" -and $dnsF[0].Description -match "Ethernet" -and $dnsF[0].Description -match "Wi-Fi") "An unknown DNS server on two adapters is one finding naming both; known and link-local servers are not" (($dnsF | ForEach-Object Key) -join ", ")

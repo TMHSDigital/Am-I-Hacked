@@ -5,6 +5,28 @@ Category: Security
 Author: Am I Hacked Project
 #>
 
+function Test-IsLoopbackAddress {
+    <# True for 127.0.0.0/8 and ::1: the only listener addresses that other machines cannot reach. #>
+    param([string]$Address)
+    return ($Address -match '^127\.' -or $Address -eq '::1' -or $Address -eq '::ffff:127.0.0.1')
+}
+
+function Test-IsTrustedListenerProcess {
+    <#
+        Whether a listener's program may keep a common or trusted port quiet: the System process, or an executable
+        under the Windows or Program Files folders with a valid signature. A path hidden from a non-admin scan
+        cannot be checked and keeps the port's trust.
+    #>
+    param($Process, $ProcessId)
+    if ($ProcessId -in @(0, 4)) { return $true }
+    $path = if ($Process) { "$($Process.ExecutablePath)" } else { "" }
+    if (-not $path) { return $true }
+    $roots = @($env:SystemRoot, $env:ProgramFiles, ${env:ProgramFiles(x86)}) | Where-Object { $_ } | ForEach-Object { $_.TrimEnd('\') + '\' }
+    if (-not @($roots | Where-Object { $path.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count) { return $false }
+    $sig = Get-FileSignature -FilePath $path
+    return ($null -ne $sig -and $sig.Status -eq "Valid")
+}
+
 function Invoke-NetworkChecks {
 
     # ── 1. Active Network Connections ────────────────────────────────────
@@ -216,25 +238,25 @@ function Invoke-NetworkChecks {
             $procName = if ($proc) { $proc.Name } else { "Unknown (PID: $procId)" }
             $localAddr = $listener.LocalAddress
 
-            if ($trustedPorts -contains $port) { continue }
+            # Any address other than loopback is reachable from the network, not only the 0.0.0.0 / :: wildcards
+            if (Test-IsLoopbackAddress $localAddr) { continue }
 
-            $isAllInterfaces = ($localAddr -eq "0.0.0.0" -or $localAddr -eq "::")
             # 22/5985/5986 are reported by the dedicated SSH/WinRM listener checks below
             $commonListenPorts = @(22, 80, 443, 135, 139, 445, 3389, 5040, 5985, 5986, 7680, 8080) + @(49664..49680)
+            # A common or trusted port is only skipped when a signed system or installed program owns it
+            if (($trustedPorts -contains $port -or $port -in $commonListenPorts) -and (Test-IsTrustedListenerProcess -Process $proc -ProcessId $procId)) { continue }
 
-            if ($isAllInterfaces -and $port -notin $commonListenPorts) {
-                $dedupKey = "$port|$procName"
-                if ($seenListeners.ContainsKey($dedupKey)) {
-                    $seenListeners[$dedupKey].Addresses += $localAddr
-                    continue
-                }
-                $seenListeners[$dedupKey] = @{
-                    Port = $port
-                    Process = $procName
-                    PID = $procId
-                    Addresses = @($localAddr)
-                    ProcessPath = if ($proc) { $proc.ExecutablePath } else { "" }
-                }
+            $dedupKey = "$port|$procName"
+            if ($seenListeners.ContainsKey($dedupKey)) {
+                $seenListeners[$dedupKey].Addresses += $localAddr
+                continue
+            }
+            $seenListeners[$dedupKey] = @{
+                Port = $port
+                Process = $procName
+                PID = $procId
+                Addresses = @($localAddr)
+                ProcessPath = if ($proc) { $proc.ExecutablePath } else { "" }
             }
         }
 
@@ -248,7 +270,7 @@ function Invoke-NetworkChecks {
             Add-Finding -Severity $severity -Category "Network" `
                 -RuleId "AIH-NET-UNUSUAL-LISTENER" -Key "$($entry.Port)|$($entry.Process)" `
                 -Title "Unusual Listening Port: $($entry.Port) ($($entry.Process))" `
-                -Description "Process '$($entry.Process)' (PID: $($entry.PID)) is listening on port $($entry.Port) on all interfaces ($addrStr). This port is not in the common/trusted list." `
+                -Description "Process '$($entry.Process)' (PID: $($entry.PID)) is listening on port $($entry.Port) on network-reachable addresses ($addrStr). The port is not in the common/trusted list, or the program using it is not a signed system or installed program." `
                 -Remediation "Verify this listener is expected. If you don't recognize the process or port, investigate further. Use 'netstat -ano | findstr $($entry.Port)' for details." `
                 -Details @{
                     Port = $entry.Port
@@ -274,7 +296,7 @@ function Invoke-NetworkChecks {
         )
         foreach ($check in $specialListeners) {
             if ($trustedPorts -contains $check.Port) { continue }
-            $match = $listeners | Where-Object { $_.LocalPort -eq $check.Port -and ($_.LocalAddress -eq "0.0.0.0" -or $_.LocalAddress -eq "::") }
+            $match = @($listeners | Where-Object { $_.LocalPort -eq $check.Port -and -not (Test-IsLoopbackAddress $_.LocalAddress) })
             if ($match) {
                 $procId = $match[0].OwningProcess
                 $proc = $procLookup[$procId]
