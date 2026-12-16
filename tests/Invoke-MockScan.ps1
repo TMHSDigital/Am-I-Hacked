@@ -1624,7 +1624,7 @@ try {
         $cmpOut = & "$repoRoot\AmIHacked.ps1" -OutputPath $cmpDir -Offline -CIMode -CompareTo $prevJson -SkipModules Processes,Network,Accounts,FileSystem,DefenseEvasion,Baseline 2>&1
         $cmpSummary = $null
         try { $cmpSummary = (($cmpOut -join "`n") -split "---AMIHACKED-SUMMARY-JSON---")[-1].Trim() | ConvertFrom-Json } catch {}
-        Assert-True ($cmpSummary.changes.resolved -eq 2 -and $cmpSummary.changes.new -ge 1) "-CompareTo puts new/unchanged/resolved counts in the CI summary" "$($cmpSummary.changes | ConvertTo-Json -Compress)"
+        Assert-True ($null -ne $cmpSummary.changes -and $cmpSummary.changes.resolved -eq 2 -and ($cmpSummary.changes.new + $cmpSummary.changes.unchanged) -eq $cmpSummary.total) "-CompareTo puts new/unchanged/resolved counts in the CI summary" "$($cmpSummary.changes | ConvertTo-Json -Compress)"
         Assert-True ($recipeSummary.schemaVersion -eq 2 -and $recipeSummary.exports.html -and $null -eq $recipeSummary.exports.json) "The CI summary has a schema version and the paths of the exports it wrote"
 
         Write-TestHeader "NonInteractive Host"
