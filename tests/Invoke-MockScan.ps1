@@ -787,13 +787,13 @@ try {
 
     # ── Run the scan ─────────────────────────────────────────────────────────────
 
-    Write-Host "`n  Running AmIHacked.ps1 -ExportJson -Offline -CreateBaseline..." -ForegroundColor White
+    Write-Host "`n  Running AmIHacked.ps1 -ExportJson -Offline -CreateBaseline -Force..." -ForegroundColor White
 
     $outputDir = Join-Path $testTempDir "reports"
     New-Item -ItemType Directory -Path $outputDir -Force | Out-Null
 
     try {
-        & "$repoRoot\AmIHacked.ps1" -OutputPath $outputDir -ExportJson -ExportSarif -Offline -CreateBaseline -CIMode -SkipModules @() *>&1 | Out-Null
+        & "$repoRoot\AmIHacked.ps1" -OutputPath $outputDir -ExportJson -ExportSarif -Offline -CreateBaseline -Force -CIMode -SkipModules @() *>&1 | Out-Null
     } catch {
         Write-Host "  [ERROR] Scan failed: $_" -ForegroundColor Red
     }
