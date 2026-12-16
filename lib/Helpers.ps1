@@ -237,6 +237,35 @@ function Get-LongPath {
     }
 }
 
+function Format-Timestamp {
+    <# One unambiguous date format for finding text: yyyy-MM-dd HH:mm:ss +hh:mm (any culture, any PowerShell version). #>
+    param([object]$Value)
+    if ($Value -is [datetime]) { return $Value.ToString("yyyy-MM-dd HH:mm:ss zzz", [Globalization.CultureInfo]::InvariantCulture) }
+    return "$Value"
+}
+
+function ConvertTo-ExportValue {
+    <# Copy of a value for JSON export with every DateTime as an ISO 8601 round-trip string (PS 5.1 would write \/Date(...)\/). #>
+    param([object]$Value)
+    if ($null -eq $Value) { return $null }
+    if ($Value -is [datetime]) { return $Value.ToString("o") }
+    if ($Value -is [string] -or $Value -is [ValueType]) { return $Value }
+    if ($Value -is [System.Collections.IDictionary]) {
+        $copy = [ordered]@{}
+        foreach ($k in $Value.Keys) { $copy["$k"] = ConvertTo-ExportValue $Value[$k] }
+        return $copy
+    }
+    if ($Value -is [System.Collections.IEnumerable]) {
+        return ,@(foreach ($item in $Value) { ConvertTo-ExportValue $item })
+    }
+    if ($Value -is [PSCustomObject]) {
+        $copy = [ordered]@{}
+        foreach ($prop in $Value.PSObject.Properties) { $copy[$prop.Name] = ConvertTo-ExportValue $prop.Value }
+        return [PSCustomObject]$copy
+    }
+    return "$Value"
+}
+
 function Read-JsonFile {
     <# Parses a JSON file as UTF-8 (with or without BOM) on every PowerShell version; 5.1 would otherwise read it as ANSI. #>
     param([string]$Path)
@@ -426,7 +455,7 @@ function Add-Finding {
         Remediation = $Remediation
         Details     = $Details
         MITRE       = $MITRE
-        Timestamp   = Get-Date
+        Timestamp   = (Get-Date).ToString("o")
     }
 
     $script:Findings.Add($finding) | Out-Null
@@ -1283,7 +1312,7 @@ function Compare-Baseline {
                 Add-Finding -Severity "INFO" -Category "Baseline" `
                     -RuleId "AIH-BASE-MODIFIED" `
                     -Title "Baseline Modified After Creation" `
-                    -Description "The baseline file '$BaselinePath' was last written on $lastWrite, after the snapshot it contains was taken ($($created.ToLocalTime())). If you did not edit or copy it, it may have been tampered with." `
+                    -Description "The baseline file '$BaselinePath' was last written on $(Format-Timestamp $lastWrite), after the snapshot it contains was taken ($(Format-Timestamp $created.ToLocalTime())). If you did not edit or copy it, it may have been tampered with." `
                     -Remediation "Verify the baseline with -BaselineHash, or recreate it on a known-clean system with -CreateBaseline." `
                     -Details @{ Path = $BaselinePath; Created = $created; LastWriteTime = $lastWrite; Sha256 = $actualHash } `
                     -MITRE @("T1565.001")
@@ -1292,6 +1321,7 @@ function Compare-Baseline {
             Write-Verbose "Could not check baseline modification time: $_"
         }
 
+        $baselineWhen = if ($created) { Format-Timestamp $created.ToLocalTime() } else { "$($old.Timestamp)" }
         $baselineAge = ""
         if ($created) {
             $age = (Get-Date) - $created.ToLocalTime()
@@ -1302,7 +1332,7 @@ function Compare-Baseline {
             }
         }
 
-        Write-Status "Baseline: $($old.Timestamp)$baselineAge" -Color Gray
+        Write-Status "Baseline: $baselineWhen$baselineAge" -Color Gray
 
         $currentPorts = Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
             ForEach-Object { $_.LocalPort } | Sort-Object -Unique
@@ -1312,7 +1342,7 @@ function Compare-Baseline {
             Add-Finding -Severity "WARNING" -Category "Baseline" `
                 -RuleId "AIH-BASE-NEW-PORT" -Key "$port" `
                 -Title "New Listening Port: $port" `
-                -Description "Port $port was not listening in the baseline scan from $($old.Timestamp). This may indicate a newly installed service or backdoor." `
+                -Description "Port $port was not listening in the baseline scan from $baselineWhen. This may indicate a newly installed service or backdoor." `
                 -Remediation "Investigate what process is listening on this port: Get-NetTCPConnection -LocalPort $port -State Listen" `
                 -Details @{ Port = $port; BaselineDate = $old.Timestamp } `
                 -MITRE @("T1571")
@@ -1340,7 +1370,7 @@ function Compare-Baseline {
                 Add-Finding -Severity "CRITICAL" -Category "Baseline" `
                     -RuleId "AIH-BASE-NEW-ACCOUNT" -Key "$($acct.Name)" `
                     -Title "New Local Account: $($acct.Name)" `
-                    -Description "Account '$($acct.Name)' did not exist in the baseline from $($old.Timestamp). Unauthorized account creation is a strong compromise indicator." `
+                    -Description "Account '$($acct.Name)' did not exist in the baseline from $baselineWhen. Unauthorized account creation is a strong compromise indicator." `
                     -Remediation "If unexpected, disable immediately: Disable-LocalUser -Name '$($acct.Name)'" `
                     -Details @{ Name = $acct.Name; Enabled = $acct.Enabled; BaselineDate = $old.Timestamp } `
                     -MITRE @("T1136.001")
@@ -1383,7 +1413,7 @@ function Compare-Baseline {
                     Add-Finding -Severity "WARNING" -Category "Baseline" `
                         -RuleId "AIH-BASE-NEW-TASK" -Key "$taskKey" `
                         -Title "New Scheduled Task: $taskKey" `
-                        -Description "Scheduled task '$taskKey' was not present in the baseline from $($old.Timestamp). Actions: '$signature'." `
+                        -Description "Scheduled task '$taskKey' was not present in the baseline from $baselineWhen. Actions: '$signature'." `
                         -Remediation "If unexpected, disable it: Disable-ScheduledTask -TaskName '$($task.TaskName)' -TaskPath '$($task.TaskPath)'" `
                         -Details @{ TaskName = $task.TaskName; TaskPath = $task.TaskPath; Actions = $signature; BaselineDate = $old.Timestamp } `
                         -MITRE @("T1053.005")
@@ -1391,7 +1421,7 @@ function Compare-Baseline {
                     Add-Finding -Severity "WARNING" -Category "Baseline" `
                         -RuleId "AIH-BASE-TASK-ACTION-CHANGED" -Key "$taskKey" `
                         -Title "Scheduled Task Action Changed: $taskKey" `
-                        -Description "The actions of scheduled task '$taskKey' changed since the baseline from $($old.Timestamp). Before: '$($oldTasks[$taskKey])'. Now: '$signature'." `
+                        -Description "The actions of scheduled task '$taskKey' changed since the baseline from $baselineWhen. Before: '$($oldTasks[$taskKey])'. Now: '$signature'." `
                         -Remediation "Verify the new action is legitimate. If not, disable the task: Disable-ScheduledTask -TaskName '$($task.TaskName)' -TaskPath '$($task.TaskPath)'" `
                         -Details @{ TaskName = $task.TaskName; TaskPath = $task.TaskPath; OldActions = $oldTasks[$taskKey]; NewActions = $signature; BaselineDate = $old.Timestamp } `
                         -MITRE @("T1053.005")
@@ -1416,7 +1446,7 @@ function Compare-Baseline {
                             Add-Finding -Severity "WARNING" -Category "Baseline" `
                                 -RuleId "AIH-BASE-NEW-EXCLUSION" -Key "$($et.Type)|$value" `
                                 -Title "New Defender Exclusion ($($et.Type)): $value" `
-                                -Description "Defender exclusion '$value' ($($et.Type)) was not present in the baseline from $($old.Timestamp). Attackers add exclusions to hide malware from scanning." `
+                                -Description "Defender exclusion '$value' ($($et.Type)) was not present in the baseline from $baselineWhen. Attackers add exclusions to hide malware from scanning." `
                                 -Remediation "If you didn't add it, remove it: Remove-MpPreference -$($et.Param) '$value'" `
                                 -Details @{ ExclusionType = $et.Type; Value = $value; BaselineDate = $old.Timestamp } `
                                 -MITRE @("T1562.001")

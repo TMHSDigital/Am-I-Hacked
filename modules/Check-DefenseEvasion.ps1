@@ -22,7 +22,7 @@ function Invoke-DefenseEvasionChecks {
                     Add-Finding -Severity $severity -Category "DefenseEvasion" `
                         -RuleId "AIH-DE-SECURITY-LOG-CLEARED" -Key "$($evt.TimeCreated.ToString('yyyy-MM-ddTHH:mm:ss'))" `
                         -Title "Security Event Log Cleared: $($evt.TimeCreated.ToString('yyyy-MM-dd HH:mm'))" `
-                        -Description "The Security event log was cleared on $($evt.TimeCreated). Attackers clear logs to cover their tracks. Account: $($clearInfo.Account)." `
+                        -Description "The Security event log was cleared on $(Format-Timestamp $evt.TimeCreated). Attackers clear logs to cover their tracks. Account: $($clearInfo.Account)." `
                         -Remediation "Investigate what happened around this time. Check other log sources (Application, System, PowerShell) for correlated activity." `
                         -Details @{
                             TimeCleared = $evt.TimeCreated
@@ -41,7 +41,7 @@ function Invoke-DefenseEvasionChecks {
                     Add-Finding -Severity "WARNING" -Category "DefenseEvasion" `
                         -RuleId "AIH-DE-EVENT-LOG-CLEARED" -Key "$clearedLog|$($evt.TimeCreated.ToString('yyyy-MM-ddTHH:mm:ss'))" `
                         -Title "Event Log Cleared: $clearedLog ($($evt.TimeCreated.ToString('yyyy-MM-dd')))" `
-                        -Description "The '$clearedLog' event log was cleared on $($evt.TimeCreated) by account: $(if ($clearInfo.Account) { $clearInfo.Account } else { 'unknown' })." `
+                        -Description "The '$clearedLog' event log was cleared on $(Format-Timestamp $evt.TimeCreated) by account: $(if ($clearInfo.Account) { $clearInfo.Account } else { 'unknown' })." `
                         -Remediation "Investigate why this log was cleared. Cross-reference with other system activity." `
                         -Details @{ LogName = $clearedLog; Account = $clearInfo.Account; TimeCleared = $evt.TimeCreated } `
                         -MITRE @("T1070.001")

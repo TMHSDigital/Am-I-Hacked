@@ -65,7 +65,7 @@ function Test-RecentSystemBinary {
                     Add-Finding -Severity "CRITICAL" -Category "FileSystem" `
                         -RuleId "AIH-FS-MODIFIED-SYSTEM-EXE" -Key "$($file.FullName)" `
                         -Title "Modified Unsigned System Exe: $($file.Name)" `
-                        -Description "File '$($file.FullName)' was modified within the last $maxAgeDays day(s) (Modified: $($file.LastWriteTime)) and is NOT digitally signed. Modification of system executables is extremely suspicious." `
+                        -Description "File '$($file.FullName)' was modified within the last $maxAgeDays day(s) (Modified: $(Format-Timestamp $file.LastWriteTime)) and is NOT digitally signed. Modification of system executables is extremely suspicious." `
                         -Remediation "This may indicate a system binary was replaced by malware (DLL hijacking/binary replacement). Run 'sfc /scannow' and compare the file hash against known-good values." `
                         -Details @{
                             Path = $file.FullName
@@ -194,7 +194,7 @@ function Test-TempFile {
                 Add-Finding -Severity $severity -Category "FileSystem" `
                     -RuleId "AIH-FS-TEMP-FILE" -Key "$($file.FullName)" `
                     -Title "Suspicious File in Temp: $($file.Name)" `
-                    -Description "Found '$($file.Name)' in '$($file.DirectoryName)'. $(if ($doubleExt) { 'WARNING: Double extension detected!' }) Size: $(Format-ByteSize $file.Length), Modified: $($file.LastWriteTime).$(if ($versionInfo -and $versionInfo.CompanyName) { " Company: $($versionInfo.CompanyName).$(if (-not $hasValidSig -and -not $sigUnknown -and (Test-IsTrustedCompany $versionInfo.CompanyName)) { ' UNSIGNED.' })" })" `
+                    -Description "Found '$($file.Name)' in '$($file.DirectoryName)'. $(if ($doubleExt) { 'WARNING: Double extension detected!' }) Size: $(Format-ByteSize $file.Length), Modified: $(Format-Timestamp $file.LastWriteTime).$(if ($versionInfo -and $versionInfo.CompanyName) { " Company: $($versionInfo.CompanyName).$(if (-not $hasValidSig -and -not $sigUnknown -and (Test-IsTrustedCompany $versionInfo.CompanyName)) { ' UNSIGNED.' })" })" `
                     -Remediation "Investigate this file. Check its hash on VirusTotal. If you didn't create it, delete it." `
                     -Details @{
                         Path = $file.FullName

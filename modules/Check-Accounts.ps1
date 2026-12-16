@@ -32,7 +32,7 @@ function Invoke-AccountsChecks {
                             Add-Finding -Severity "WARNING" -Category "Account" `
                                 -RuleId "AIH-ACCT-NEW-ACCOUNT" -Key "$($user.Name)" `
                                 -Title "Recently Created Account: $($user.Name)" `
-                                -Description "Local account '$($user.Name)' was created or had its password set within the last $maxAgeDays days (Password set: $($user.PasswordLastSet)). Attackers create local accounts for persistent access." `
+                                -Description "Local account '$($user.Name)' was created or had its password set within the last $maxAgeDays days (Password set: $(Format-Timestamp $user.PasswordLastSet)). Attackers create local accounts for persistent access." `
                                 -Remediation "Verify this account is legitimate. If you didn't create it, disable it immediately: Disable-LocalUser -Name '$($user.Name)'" `
                                 -Details @{
                                     Username = $user.Name

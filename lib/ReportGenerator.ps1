@@ -102,7 +102,7 @@ function Generate-HtmlReport {
                 $detailsHtml = @"
                 <div class="finding-details">
                     <button class="details-toggle" onclick="toggleDetails(this)">Show Technical Details</button>
-                    <pre class="details-content" style="display:none;">$([System.Net.WebUtility]::HtmlEncode(($finding.Details | ConvertTo-Json -Depth 3)))</pre>
+                    <pre class="details-content" style="display:none;">$([System.Net.WebUtility]::HtmlEncode(((ConvertTo-ExportValue $finding.Details) | ConvertTo-Json -Depth 3)))</pre>
                 </div>
 "@
             }

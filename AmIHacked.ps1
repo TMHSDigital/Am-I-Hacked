@@ -339,13 +339,15 @@ Write-SectionEnd
 
 if ($ExportJson) {
     $jsonFile = Join-Path $OutputPath "AmIHacked_$timestamp.json"
-    @{
-        Version    = $script:Version
-        SystemInfo = $script:SystemInfo
-        Findings   = $script:Findings
+    # Dates as ISO 8601 strings and UTF-8 without BOM, so the file is the same on PowerShell 5.1 and 7
+    $jsonExport = ConvertTo-ExportValue ([ordered]@{
+        Version     = $script:Version
+        SystemInfo  = $script:SystemInfo
+        Findings    = @($script:Findings)
         CheckErrors = @($script:CheckErrors)
-        Duration   = $duration.TotalSeconds
-    } | ConvertTo-Json -Depth 5 | Set-Content $jsonFile -Encoding UTF8
+        Duration    = $duration.TotalSeconds
+    })
+    [System.IO.File]::WriteAllText($jsonFile, ($jsonExport | ConvertTo-Json -Depth 8), [System.Text.UTF8Encoding]::new($false))
     Write-Status "JSON export saved to: $jsonFile" -Color Green
 }
 

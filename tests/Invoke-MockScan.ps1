@@ -139,6 +139,20 @@ try {
     }
     Assert-True $rtOk "Baseline timestamps parse the same under de-DE, from an ISO string or an already-parsed DateTime"
 
+    Write-TestHeader "Date Formatting"
+    $fmtDate = [datetime]::new(2026, 3, 4, 5, 6, 7, [DateTimeKind]::Local)
+    $savedCulture = [System.Threading.Thread]::CurrentThread.CurrentCulture
+    try {
+        [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::GetCultureInfo("de-DE")
+        $fmtText = Format-Timestamp $fmtDate
+        $exported = ConvertTo-ExportValue @{ When = $fmtDate; List = @($fmtDate, 3); Obj = [PSCustomObject]@{ At = $fmtDate; N = 1 } }
+    } finally {
+        [System.Threading.Thread]::CurrentThread.CurrentCulture = $savedCulture
+    }
+    Assert-True ($fmtText -like "2026-03-04 05:06:07 *") "Format-Timestamp gives yyyy-MM-dd HH:mm:ss under any culture" $fmtText
+    $iso = $fmtDate.ToString("o")
+    Assert-True ($exported.When -eq $iso -and $exported.List[0] -eq $iso -and $exported.List[1] -eq 3 -and $exported.Obj.At -eq $iso -and $exported.Obj.N -eq 1) "ConvertTo-ExportValue turns nested dates into ISO strings and keeps other values"
+
     Write-TestHeader "Progress Bar Bounds"
     $savedTotal = $script:ModuleTotal; $savedIndex = $script:ModuleIndex
     $script:ModuleTotal = 2; $script:ModuleIndex = 0
@@ -719,6 +733,13 @@ try {
         Write-Host "`n  Validating: $($jsonFile.FullName)" -ForegroundColor White
 
         $results = Get-Content $jsonFile.FullName -Raw | ConvertFrom-Json
+
+        Write-TestHeader "JSON Export Format"
+        $jsonBytes = [System.IO.File]::ReadAllBytes($jsonFile.FullName)
+        $jsonRaw = [System.Text.Encoding]::UTF8.GetString($jsonBytes)
+        $hasBom = ($jsonBytes.Length -ge 3 -and $jsonBytes[0] -eq 0xEF -and $jsonBytes[1] -eq 0xBB -and $jsonBytes[2] -eq 0xBF)
+        Assert-True (-not $hasBom) "JSON export is UTF-8 without BOM"
+        Assert-True ($jsonRaw -notmatch '\\/Date\(' -and $jsonRaw -match '"ScanTime":\s*"\d{4}-\d{2}-\d{2}T' -and $jsonRaw -match '"Timestamp":\s*"\d{4}-\d{2}-\d{2}T') "JSON export writes dates as ISO 8601 strings"
         $findings = $results.Findings
 
         Write-Host "  Total findings: $($findings.Count)" -ForegroundColor DarkGray
