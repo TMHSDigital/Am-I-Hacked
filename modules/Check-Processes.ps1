@@ -5,6 +5,18 @@ Category: Security
 Author: Am I Hacked Project
 #>
 
+function Get-ParentProcess {
+    <#
+        The parent of a process from a PID lookup, or $null. When the real parent has exited, Windows can reuse
+        its PID for an unrelated process; a "parent" that started after the child is such a reuse, not the parent.
+    #>
+    param($Process, [hashtable]$Lookup)
+    $parent = $Lookup[$Process.ParentProcessId]
+    if (-not $parent -or $parent.ProcessId -eq $Process.ProcessId) { return $null }
+    if ($parent.CreationDate -and $Process.CreationDate -and $parent.CreationDate -gt $Process.CreationDate) { return $null }
+    return $parent
+}
+
 function Invoke-ProcessesChecks {
     $processes = @()
     try {
@@ -114,7 +126,7 @@ function Invoke-ProcessesChecks {
         foreach ($proc in $processes) {
             $childName = $proc.Name.ToLowerInvariant()
             $parentPid = $proc.ParentProcessId
-            $parentProc = $pidLookup[$parentPid]
+            $parentProc = Get-ParentProcess -Process $proc -Lookup $pidLookup
 
             if (-not $parentProc) { continue }
             $parentName = $parentProc.Name.ToLowerInvariant()

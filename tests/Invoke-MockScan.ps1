@@ -213,6 +213,16 @@ try {
     Assert-True ($fp.Count -eq 0) "Prompt-tool init lines and plain words are not flagged in profiles" ($fp -join " | ")
     Assert-True ($fn.Count -eq 0) "Download, decode, hidden-window and bypass code in profiles is still flagged" ($fn -join " | ")
 
+    Write-TestHeader "Parent Process And PID Reuse"
+    . "$repoRoot\modules\Check-Processes.ps1"
+    $t0 = Get-Date
+    $realParent = [PSCustomObject]@{ ProcessId = 10; Name = "winword.exe"; CreationDate = $t0.AddMinutes(-5) }
+    $reused = [PSCustomObject]@{ ProcessId = 11; Name = "winword.exe"; CreationDate = $t0.AddMinutes(5) }
+    $childA = [PSCustomObject]@{ ProcessId = 20; ParentProcessId = 10; Name = "powershell.exe"; CreationDate = $t0 }
+    $childB = [PSCustomObject]@{ ProcessId = 21; ParentProcessId = 11; Name = "powershell.exe"; CreationDate = $t0 }
+    $lookup = @{ 10 = $realParent; 11 = $reused }
+    Assert-True ((Get-ParentProcess -Process $childA -Lookup $lookup).ProcessId -eq 10 -and $null -eq (Get-ParentProcess -Process $childB -Lookup $lookup)) "A process that started after the child is not treated as its parent (PID reuse)"
+
     Write-TestHeader "Module Error Category"
     $moduleCats = @{}
     foreach ($m in Get-ChildItem "$repoRoot\modules" -Filter "Check-*.ps1") {
