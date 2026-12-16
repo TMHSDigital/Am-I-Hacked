@@ -4,7 +4,7 @@
 .DESCRIPTION
     Used by CI under both Windows PowerShell 5.1 and PowerShell 7, and runnable locally:
         .\tests\Invoke-StaticChecks.ps1                 # BOM + parse
-        .\tests\Invoke-StaticChecks.ps1 -Analyzer       # + PSScriptAnalyzer (errors fail, warnings are listed)
+        .\tests\Invoke-StaticChecks.ps1 -Analyzer       # + PSScriptAnalyzer (errors and bug-class warnings fail, other warnings are listed)
     Exits with the number of failures.
 #>
 [CmdletBinding()]
@@ -39,11 +39,16 @@ if ($Analyzer) {
         foreach ($r in ($results | Where-Object Severity -eq 'Warning' | Group-Object RuleName | Sort-Object Count -Descending)) {
             Write-Host ("  warning {0,4}  {1}" -f $r.Count, $r.Name)
         }
-        foreach ($r in ($results | Where-Object Severity -eq 'Error')) {
+        # Warnings from these rules point at real bugs (not style), so they fail the check like errors
+        $bugRules = @(
+            'PSPossibleIncorrectComparisonWithNull', 'PSAvoidAssignmentToAutomaticVariable', 'PSUseDeclaredVarsMoreThanAssignments',
+            'PSMisleadingBacktick', 'PSPossibleIncorrectUsageOfAssignmentOperator', 'PSPossibleIncorrectUsageOfRedirectionOperator'
+        )
+        foreach ($r in ($results | Where-Object { $_.Severity -eq 'Error' -or $_.RuleName -in $bugRules })) {
             Write-Host "ANALYZER ERROR: $($r.ScriptPath):$($r.Line): [$($r.RuleName)] $($r.Message)" -ForegroundColor Red
             $failures++
         }
-        Write-Host "PSScriptAnalyzer: $(@($results | Where-Object Severity -eq 'Error').Count) errors, $(@($results | Where-Object Severity -eq 'Warning').Count) warnings."
+        Write-Host "PSScriptAnalyzer: $(@($results | Where-Object { $_.Severity -eq 'Error' -or $_.RuleName -in $bugRules }).Count) errors (including bug-class warnings), $(@($results | Where-Object { $_.Severity -eq 'Warning' -and $_.RuleName -notin $bugRules }).Count) other warnings."
     }
 }
 

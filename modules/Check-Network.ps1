@@ -449,18 +449,18 @@ function Invoke-NetworkChecks {
 
         try {
             $fwProfiles = Get-NetFirewallProfile -ErrorAction SilentlyContinue
-            foreach ($profile in $fwProfiles) {
-                if (-not $profile.Enabled) {
+            foreach ($fwProfile in $fwProfiles) {
+                if (-not $fwProfile.Enabled) {
                     Add-Finding -Severity "CRITICAL" -Category "Network" `
-                        -RuleId "AIH-NET-FIREWALL-DISABLED" -Key "$($profile.Name)" `
-                        -Title "Windows Firewall DISABLED: $($profile.Name) Profile" `
-                        -Description "The Windows Firewall '$($profile.Name)' profile is disabled. This leaves the system exposed to network-based attacks." `
-                        -Remediation "Enable the firewall immediately: Set-NetFirewallProfile -Profile $($profile.Name) -Enabled True" `
+                        -RuleId "AIH-NET-FIREWALL-DISABLED" -Key "$($fwProfile.Name)" `
+                        -Title "Windows Firewall DISABLED: $($fwProfile.Name) Profile" `
+                        -Description "The Windows Firewall '$($fwProfile.Name)' profile is disabled. This leaves the system exposed to network-based attacks." `
+                        -Remediation "Enable the firewall immediately: Set-NetFirewallProfile -Profile $($fwProfile.Name) -Enabled True" `
                         -Details @{
-                            Profile = $profile.Name
-                            Enabled = $profile.Enabled
-                            DefaultInbound = $profile.DefaultInboundAction
-                            DefaultOutbound = $profile.DefaultOutboundAction
+                            Profile = $fwProfile.Name
+                            Enabled = $fwProfile.Enabled
+                            DefaultInbound = $fwProfile.DefaultInboundAction
+                            DefaultOutbound = $fwProfile.DefaultOutboundAction
                         } `
                         -MITRE @("T1562.004")
                 }

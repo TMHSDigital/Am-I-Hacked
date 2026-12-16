@@ -54,6 +54,8 @@
     Run as Administrator for full results.
 #>
 
+# $PSScriptRoot is empty during param() evaluation under powershell.exe -File, so the body sets it as a fallback
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidAssignmentToAutomaticVariable', 'PSScriptRoot', Justification = 'Fallback for powershell.exe -File')]
 [CmdletBinding()]
 param(
     [string]$OutputPath = "",

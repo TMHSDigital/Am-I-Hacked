@@ -93,7 +93,7 @@ function Invoke-AccountsChecks {
                                 -MITRE @("T1078.003")
                         }
 
-                        if ($user.PasswordExpires -eq $null -and $user.Enabled -and $user.Name -ne "Administrator") {
+                        if ($null -eq $user.PasswordExpires -and $user.Enabled -and $user.Name -ne "Administrator") {
                             Add-Finding -Severity "INFO" -Category "Account" `
                                 -RuleId "AIH-ACCT-PASSWORD-NEVER-EXPIRES" -Key "$($user.Name)" `
                                 -Title "Password Never Expires: $($user.Name)" `

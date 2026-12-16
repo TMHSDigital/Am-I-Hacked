@@ -346,24 +346,24 @@ function Invoke-DefenseEvasionChecks {
                 }
             }
 
-            foreach ($profile in $profilePaths) {
-                if (-not $profile.Path -or -not (Test-Path $profile.Path)) { continue }
+            foreach ($psProfile in $profilePaths) {
+                if (-not $psProfile.Path -or -not (Test-Path $psProfile.Path)) { continue }
 
-                $content = Get-Content $profile.Path -Raw -ErrorAction SilentlyContinue
+                $content = Get-Content $psProfile.Path -Raw -ErrorAction SilentlyContinue
                 if (-not $content) { continue }
 
                 $matched = @(Get-ProfileSuspiciousPattern -Content $content)
                 if ($matched) {
-                    $fileInfo = Get-Item $profile.Path -ErrorAction SilentlyContinue
+                    $fileInfo = Get-Item $psProfile.Path -ErrorAction SilentlyContinue
                     Add-Finding -Severity "WARNING" -Category "DefenseEvasion" `
-                        -RuleId "AIH-DE-PS-PROFILE" -Key "$($profile.Path)" `
-                        -Title "Suspicious PowerShell Profile: $($profile.Name)" `
-                        -Description "The PowerShell profile '$($profile.Name)' (owner: $($profile.Owner)) at '$($profile.Path)' contains suspicious patterns. Attackers inject code into PS profiles to execute malicious commands on every PowerShell session. Matched patterns: $($matched -join ', ')." `
-                        -Remediation "Review the profile content: Get-Content '$($profile.Path)'. Remove suspicious lines or rename the file." `
+                        -RuleId "AIH-DE-PS-PROFILE" -Key "$($psProfile.Path)" `
+                        -Title "Suspicious PowerShell Profile: $($psProfile.Name)" `
+                        -Description "The PowerShell profile '$($psProfile.Name)' (owner: $($psProfile.Owner)) at '$($psProfile.Path)' contains suspicious patterns. Attackers inject code into PS profiles to execute malicious commands on every PowerShell session. Matched patterns: $($matched -join ', ')." `
+                        -Remediation "Review the profile content: Get-Content '$($psProfile.Path)'. Remove suspicious lines or rename the file." `
                         -Details @{
-                            Path            = $profile.Path
-                            ProfileName     = $profile.Name
-                            Owner           = $profile.Owner
+                            Path            = $psProfile.Path
+                            ProfileName     = $psProfile.Name
+                            Owner           = $psProfile.Owner
                             FileSize        = if ($fileInfo) { $fileInfo.Length } else { 0 }
                             LastModified    = if ($fileInfo) { $fileInfo.LastWriteTime } else { $null }
                             MatchedPatterns = $matched
