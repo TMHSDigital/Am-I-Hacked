@@ -237,6 +237,21 @@ function Get-LongPath {
     }
 }
 
+function Read-JsonFile {
+    <# Parses a JSON file as UTF-8 (with or without BOM) on every PowerShell version; 5.1 would otherwise read it as ANSI. #>
+    param([string]$Path)
+    Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json
+}
+
+function ConvertTo-BaselineDate {
+    <# A baseline Timestamp as DateTime: PS 7 already parses ISO strings, 5.1 leaves the round-trip string. $null if unreadable. #>
+    param([object]$Value)
+    if ($Value -is [datetime]) { return $Value }
+    $parsed = [datetime]::MinValue
+    if ([datetime]::TryParse("$Value", [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind, [ref]$parsed)) { return $parsed }
+    return $null
+}
+
 function Get-UserFolder {
     <#
         The user's Desktop, Documents or Downloads folder: the Known Folder location (which follows OneDrive and
@@ -1259,10 +1274,10 @@ function Compare-Baseline {
             return
         }
 
-        $old = Get-Content $BaselinePath -Raw | ConvertFrom-Json
+        $old = Read-JsonFile $BaselinePath
 
+        $created = ConvertTo-BaselineDate $old.Timestamp
         try {
-            $created = if ($old.Timestamp -is [datetime]) { $old.Timestamp } else { [datetime]::Parse($old.Timestamp, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind) }
             $lastWrite = (Get-Item $BaselinePath).LastWriteTime
             if ($lastWrite -gt $created.ToLocalTime().AddMinutes(5)) {
                 Add-Finding -Severity "INFO" -Category "Baseline" `
@@ -1278,16 +1293,13 @@ function Compare-Baseline {
         }
 
         $baselineAge = ""
-        try {
-            $bts = [datetime]::Parse($old.Timestamp)
-            $age = (Get-Date) - $bts
+        if ($created) {
+            $age = (Get-Date) - $created.ToLocalTime()
             if ($age.TotalDays -ge 1) {
                 $baselineAge = " ($([math]::Floor($age.TotalDays)) days ago)"
             } else {
                 $baselineAge = " ($([math]::Floor($age.TotalHours))h ago)"
             }
-        } catch {
-            Write-Verbose "Could not parse baseline timestamp: $_"
         }
 
         Write-Status "Baseline: $($old.Timestamp)$baselineAge" -Color Gray

@@ -161,7 +161,7 @@ if ($script:RedactMode) {
 $script:Config = Get-DefaultConfig
 if (Test-Path $ConfigPath) {
     try {
-        $script:Config = Merge-Config -Defaults $script:Config -UserConfig (Get-Content $ConfigPath -Raw | ConvertFrom-Json)
+        $script:Config = Merge-Config -Defaults $script:Config -UserConfig (Read-JsonFile $ConfigPath)
     } catch {
         Write-Warning (Invoke-Redact "Failed to parse config at '$ConfigPath': $_. Using built-in defaults.")
         $script:Config = Get-DefaultConfig

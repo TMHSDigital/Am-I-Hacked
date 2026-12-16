@@ -124,6 +124,21 @@ try {
     $argList = @(ConvertTo-ArgumentList ([ordered]@{ OutputPath = "C:\r x"; SkipModules = @("Network", "Accounts"); Modules = @(); Offline = [switch]$true; Redact = [switch]$false }))
     Assert-True (($argList -join "|") -eq "-OutputPath|C:\r x|-SkipModules|Network,Accounts|-Offline") "Bound parameters become a -File argument list (arrays joined, empty and false values dropped)" ($argList -join "|")
 
+    Write-TestHeader "Baseline File Round-Trip"
+    $rtFile = Join-Path $testTempDir "roundtrip.json"
+    $rtName = "T" + [char]0x00E2 + "che planifi" + [char]0x00E9 + "e"
+    [System.IO.File]::WriteAllText($rtFile, (@{ Timestamp = "2026-01-02T03:04:05.0000000Z"; Name = $rtName } | ConvertTo-Json), [System.Text.UTF8Encoding]::new($false))
+    Assert-True ((Read-JsonFile $rtFile).Name -eq $rtName) "A UTF-8 file without BOM (as PowerShell 7 writes it) keeps non-ASCII names when read"
+    $savedCulture = [System.Threading.Thread]::CurrentThread.CurrentCulture
+    try {
+        [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::GetCultureInfo("de-DE")
+        $rtExpected = [datetime]::Parse("2026-01-02T03:04:05.0000000Z", [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind)
+        $rtOk = ((ConvertTo-BaselineDate "2026-01-02T03:04:05.0000000Z") -eq $rtExpected -and (ConvertTo-BaselineDate $rtExpected) -eq $rtExpected -and $null -eq (ConvertTo-BaselineDate "not a date"))
+    } finally {
+        [System.Threading.Thread]::CurrentThread.CurrentCulture = $savedCulture
+    }
+    Assert-True $rtOk "Baseline timestamps parse the same under de-DE, from an ISO string or an already-parsed DateTime"
+
     Write-TestHeader "Progress Bar Bounds"
     $savedTotal = $script:ModuleTotal; $savedIndex = $script:ModuleIndex
     $script:ModuleTotal = 2; $script:ModuleIndex = 0
