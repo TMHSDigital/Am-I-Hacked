@@ -46,6 +46,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Run harness
-        shell: ${{ matrix.shell }}
+      # `shell` cannot take an expression, so each host has its own step
+      - name: Run harness (Windows PowerShell 5.1)
+        if: matrix.shell == 'powershell'
+        shell: powershell
+        run: .\tests\Invoke-MockScan.ps1; exit $LASTEXITCODE
+
+      - name: Run harness (PowerShell 7)
+        if: matrix.shell == 'pwsh'
+        shell: pwsh
         run: .\tests\Invoke-MockScan.ps1; exit $LASTEXITCODE
