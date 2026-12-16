@@ -856,6 +856,8 @@ function Test-IPInCIDR {
     param([string]$IP, [string]$CIDR)
     try {
         $parts = $CIDR -split "/"
+        # A malformed prefix ("10.0.0.0/", "/x", "/99") must never match: [int]"" would be /0, i.e. every address
+        if ($parts.Count -ne 2 -or $parts[1] -notmatch '^\d{1,3}$') { return $false }
         $network = [System.Net.IPAddress]::Parse($parts[0])
         $maskBits = [int]$parts[1]
         $target = [System.Net.IPAddress]::Parse($IP)
@@ -864,6 +866,7 @@ function Test-IPInCIDR {
         $targetBytes = $target.GetAddressBytes()
 
         if ($netBytes.Length -ne $targetBytes.Length) { return $false }
+        if ($maskBits -gt $netBytes.Length * 8) { return $false }
 
         $fullBytes = [math]::Floor($maskBits / 8)
         $remainBits = $maskBits % 8
@@ -1360,7 +1363,8 @@ function Test-IsTrustedDomain {
     if (-not $Hostname) { return $false }
     if (-not $script:Config.TrustedDomainSuffixes) { return $false }
     foreach ($suffix in $script:Config.TrustedDomainSuffixes) {
-        if ($Hostname.EndsWith($suffix)) { return $true }
+        # DNS names are case-insensitive
+        if ($Hostname.EndsWith($suffix, [StringComparison]::OrdinalIgnoreCase)) { return $true }
     }
     return $false
 }

@@ -203,6 +203,19 @@ try {
     Assert-True ((Test-IsPrivateIP "169.254.1.1") -and (Test-IsPrivateIP "100.64.0.1") -and (Test-IsPrivateIP "100.127.255.254") -and (Test-IsPrivateIP "fd00::1") -and (Test-IsPrivateIP "FC12:3456::1") -and (Test-IsPrivateIP "::ffff:192.168.1.1") -and (Test-IsPrivateIP "fe80::1%12")) "Test-IsPrivateIP recognises APIPA, CGNAT, IPv6 ULA, mapped and scoped addresses"
     Assert-True (-not (Test-IsPrivateIP "172.32.0.1") -and -not (Test-IsPrivateIP "8.8.8.8") -and -not (Test-IsPrivateIP "100.128.0.1") -and -not (Test-IsPrivateIP "100.63.255.255") -and -not (Test-IsPrivateIP "2001:4860::8888") -and -not (Test-IsPrivateIP "not-an-ip")) "Test-IsPrivateIP rejects public addresses"
 
+    Write-TestHeader "Trust Helpers"
+    $savedTrustCfg = $script:Config
+    $script:Config = [PSCustomObject]@{ TrustedIPs = @("203.0.113.7", "198.51.100.0/24", "10.0.0.0/"); TrustedCompanies = @("Contoso Ltd"); TrustedDomainSuffixes = @(".contoso.com") }
+    $mkSig = { param($status, $subject) [PSCustomObject]@{ Status = $status; SignerCertificate = $(if ($subject) { [PSCustomObject]@{ Subject = $subject } } else { $null }) } }
+    Assert-True ((Test-IsTrustedIP "203.0.113.7") -and (Test-IsTrustedIP "198.51.100.42") -and -not (Test-IsTrustedIP "192.0.2.1")) "Test-IsTrustedIP: exact and CIDR entries match, others do not"
+    Assert-True (-not (Test-IsTrustedIP "10.0.0.1") -and -not (Test-IPInCIDR "1.2.3.4" "1.2.3.0/") -and -not (Test-IPInCIDR "1.2.3.4" "1.2.3.0/33")) "A malformed CIDR entry (missing or out-of-range prefix) trusts nothing"
+    Assert-True ((Test-IsTrustedDomain "cdn.contoso.com") -and (Test-IsTrustedDomain "CDN.CONTOSO.COM") -and -not (Test-IsTrustedDomain "example.org") -and -not (Test-IsTrustedDomain "") -and -not (Test-IsTrustedDomain $null)) "Test-IsTrustedDomain: suffix match is case-insensitive; empty and unrelated names are not trusted"
+    Assert-True ((Test-IsTrustedCompany "Contoso Ltd") -and -not (Test-IsTrustedCompany "Fabrikam Inc") -and -not (Test-IsTrustedCompany "") -and -not (Test-IsTrustedCompany $null)) "Test-IsTrustedCompany: listed company trusted; empty and other companies not"
+    Assert-True ((Test-IsTrustedSigner (& $mkSig "Valid" "CN=Contoso Ltd, O=Contoso Ltd")) -and -not (Test-IsTrustedSigner (& $mkSig "NotSigned" "CN=Contoso Ltd, O=Contoso Ltd")) -and -not (Test-IsTrustedSigner (& $mkSig "Valid" $null))) "Test-IsTrustedSigner: needs a valid signature with a certificate"
+    $script:Config = [PSCustomObject]@{ TrustedIPs = @() }
+    Assert-True (-not (Test-IsTrustedIP "203.0.113.7")) "Test-IsTrustedIP: an empty list trusts nothing"
+    $script:Config = $savedTrustCfg
+
     Write-TestHeader "Redaction"
     $script:RedactMode = $true
     $script:RedactMap = [ordered]@{ "C:\Users\Jane.Doe" = "C:\Users\REDACTED-USER"; "jdoe" = "REDACTED-USER"; "WS-01" = "REDACTED-PC" }
