@@ -373,6 +373,27 @@ function Write-Verbose {
     process { Microsoft.PowerShell.Utility\Write-Verbose -Message (Invoke-Redact $Message) }
 }
 
+function Protect-CommandLine {
+    <#
+        Masks common secret shapes in a process command line before it is stored in a finding:
+        --password/--token/--api-key style options, key=value pairs (connection strings, query strings),
+        Bearer tokens and credentials embedded in URLs. The option names stay so the finding remains readable.
+    #>
+    param([string]$CommandLine)
+    if (-not $CommandLine) { return $CommandLine }
+    $names = '(?:password|passwd|pwd|pass|passphrase|token|secret|client[-_]?secret|api[-_]?key|apikey|access[-_]?key|auth|sas|sig)'
+    $masked = $CommandLine
+    # --password value / -token:value / /pwd=value
+    $masked = $masked -replace "(?i)((?:^|\s)(?:--?|/)$names(?:[=:]|\s+))(""[^""]*""|'[^']*'|[^\s""']+)", '$1****'
+    # key=value inside connection strings, query strings and environment-style pairs
+    $masked = $masked -replace "(?i)((?:^|[;&?\s""'])$names=)([^;&\s""']+)", '$1****'
+    # Authorization: Bearer <token>
+    $masked = $masked -replace '(?i)(Bearer\s+)[A-Za-z0-9\-._~+/]+=*', '$1****'
+    # scheme://user:password@host
+    $masked = $masked -replace '(?i)(\b[a-z][a-z0-9+.-]*://[^:/\s@]+:)[^@\s/]+(@)', '$1****$2'
+    return $masked
+}
+
 function Invoke-Redact {
     param([string]$Text)
     if (-not $script:RedactMode -or -not $Text) { return $Text }

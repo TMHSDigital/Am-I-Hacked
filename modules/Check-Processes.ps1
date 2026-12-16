@@ -77,7 +77,7 @@ function Invoke-ProcessesChecks {
                     -Details @{
                         PID = $proc.ProcessId
                         Path = $procPath
-                        CommandLine = $proc.CommandLine
+                        CommandLine = Protect-CommandLine $proc.CommandLine
                         SignatureStatus = $sig.Status
                         Signer = $sig.SignerCertificate.Subject
                         VersionInfo = $versionInfo
@@ -133,7 +133,7 @@ function Invoke-ProcessesChecks {
                             ChildName = $proc.Name
                             ChildPID = $proc.ProcessId
                             ChildPath = $proc.ExecutablePath
-                            ChildCommandLine = $proc.CommandLine
+                            ChildCommandLine = Protect-CommandLine $proc.CommandLine
                         } `
                         -MITRE @("T1059.001","T1204.002")
                 }
@@ -187,7 +187,7 @@ function Invoke-ProcessesChecks {
                         -Details @{
                             PID = $proc.ProcessId
                             Path = $proc.ExecutablePath
-                            CommandLine = $proc.CommandLine
+                            CommandLine = Protect-CommandLine $proc.CommandLine
                             TempDir = $tempDir
                             SignatureStatus = if ($sig) { $sig.Status } else { "Unknown" }
                             VersionInfo = $versionInfo
@@ -288,7 +288,7 @@ function Invoke-ProcessesChecks {
                     -Details @{
                         PID = $proc.ProcessId
                         Path = $proc.ExecutablePath
-                        CommandLine = $proc.CommandLine
+                        CommandLine = Protect-CommandLine $proc.CommandLine
                     } `
                     -MITRE @("T1588.002")
             }

@@ -237,6 +237,19 @@ try {
     $script:RedactMode = $false
     $script:RedactMap = @{}
 
+    Write-TestHeader "Command Line Secrets"
+    $cmdCases = @(
+        @('app.exe --password hunter2 --port 80', 'app.exe --password **** --port 80'),
+        @('tool.exe -token:abc123 -v', 'tool.exe -token:**** -v'),
+        @('svc.exe /pwd="s3cret value" /x', 'svc.exe /pwd=**** /x'),
+        @('sqlcmd "Server=db;User Id=sa;Password=P@ss;"', 'sqlcmd "Server=db;User Id=sa;Password=****;"'),
+        @('curl -H "Authorization: Bearer eyJhbGci.x-y_z" https://api', 'curl -H "Authorization: Bearer ****" https://api'),
+        @('git clone https://user:ghp_abc@github.com/o/r', 'git clone https://user:****@github.com/o/r'),
+        @('notepad.exe C:\notes\passwords.txt', 'notepad.exe C:\notes\passwords.txt')
+    )
+    $cmdWrong = @($cmdCases | Where-Object { (Protect-CommandLine $_[0]) -ne $_[1] } | ForEach-Object { "$(Protect-CommandLine $_[0])" })
+    Assert-True ($cmdWrong.Count -eq 0) "Protect-CommandLine masks password/token options, key=value secrets, Bearer tokens and URL credentials, and nothing else" ($cmdWrong -join " | ")
+
     Write-TestHeader "Config Defaults"
     function ConvertTo-NormalizedValue {
         param($Value)

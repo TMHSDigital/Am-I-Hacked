@@ -287,7 +287,7 @@ if ($summary.critical -gt 0) { Write-Error "Critical findings: see $($summary.re
 
 ## Report
 
-The HTML report is a single self-contained file. It loads nothing from the network (enforced by a Content-Security-Policy), so it's safe to open offline or attach to a ticket.
+The HTML report is a single self-contained file. Process command lines in findings are kept for investigation, with common secret shapes (password and token options, `key=value` secrets, Bearer tokens, credentials in URLs) masked as `****`; review a report before sharing it all the same. It loads nothing from the network (enforced by a Content-Security-Policy), so it's safe to open offline or attach to a ticket.
 
 | Feature | Description |
 |---------|-------------|
