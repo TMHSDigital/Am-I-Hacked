@@ -249,11 +249,11 @@ try {
     $exampleKeys = @($exampleCfg.PSObject.Properties.Name | Sort-Object)
     $keyDiff = @(Compare-Object $defaultKeys $exampleKeys | ForEach-Object { "$($_.InputObject)$($_.SideIndicator)" })
     Assert-True ($keyDiff.Count -eq 0) "config.example.json has the same keys as Get-DefaultConfig" ($keyDiff -join ", ")
-    # Intentional differences: the example suggests common app folders (TrustedAppDirs) and shows sample
-    # Suppressions; the built-in defaults skip no app folders and suppress nothing.
-    $valueDiff = @($defaultKeys | Where-Object { $_ -notin @("TrustedAppDirs", "Suppressions") -and $_ -in $exampleKeys -and
+    # Copying the example (as the README says) must not change behaviour: every value matches the defaults
+    $valueDiff = @($defaultKeys | Where-Object { $_ -in $exampleKeys -and
         (ConvertTo-NormalizedValue $defaultCfg.$_) -ne (ConvertTo-NormalizedValue $exampleCfg.$_) })
     Assert-True ($valueDiff.Count -eq 0) "config.example.json values match Get-DefaultConfig" ($valueDiff -join ", ")
+    Assert-True (@($exampleCfg.Suppressions).Count -eq 0 -and @($exampleCfg.TrustedAppDirs).Count -eq 0) "config.example.json suppresses nothing and trusts no extra app folders"
     $oldUserCfg = [PSCustomObject]@{ TrustedIPs = @("10.9.9.9"); AccountMaxAgeDays = 14 }
     $mergedCfg = Merge-Config -Defaults $defaultCfg -UserConfig $oldUserCfg
     Assert-True ($mergedCfg.AccountMaxAgeDays -eq 14 -and @($mergedCfg.TrustedIPs).Count -eq 1 -and @($mergedCfg.BackdoorPorts).Count -gt 0 -and $mergedCfg.MaxVTLookups -eq $defaultCfg.MaxVTLookups) "Older config files get defaults for keys they lack"

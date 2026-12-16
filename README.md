@@ -330,6 +330,8 @@ Then edit `config/config.json` (gitignored, so API keys stay local):
 }
 ```
 
+> The example matches the built-in defaults, so copying it changes nothing until you edit it. Add trust entries and suppressions only for things you have checked: each one reduces what the scan reports.
+>
 > Your `config.json` only needs the keys you want to change. Anything you leave out falls back to the built-in defaults, and without a `config.json` the tool runs entirely on defaults.
 
 ### Suppressing false positives
@@ -364,7 +366,7 @@ Suppressed findings are dropped before they're printed or stored. The count stil
 | `AbuseIPDBKey` | `string` | AbuseIPDB key for IP reputation |
 | `SuspiciousParentChild` | `object[]` | Parent→Child process rules |
 | `SuspiciousTempExtensions` | `string[]` | Extensions flagged in temp directories |
-| `TrustedAppDirs` | `string[]` | App directory names to skip during temp-dir scanning |
+| `TrustedAppDirs` | `string[]` | App directory names to skip during scanning (empty by default; for example `"Discord"`, `"Slack"`) |
 | `Suppressions` | `object[]` | Findings to silence permanently. Each entry sets `rule` (rule ID) and optionally `key`, and/or `pattern` (title); wildcards allowed; optional `reason` |
 | `BackdoorPorts` | `int[]` | Ports that trigger CRITICAL instead of WARNING on listeners |
 | `KnownDNSServers` | `string[]` | DNS servers considered legitimate (Google, Cloudflare, etc.) |

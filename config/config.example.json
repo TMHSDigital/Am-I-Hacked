@@ -58,18 +58,7 @@
     "1Password", "AgileBits Inc.", "Bitwarden Inc.",
     "The Chromium Authors", "The Electron Authors"
   ],
-  "TrustedAppDirs": [
-    "GitHub Desktop", "GitHubDesktop", "FiveM", "FiveMApplication",
-    "LM Studio", "lm-studio", "Discord", "Slack", "Spotify",
-    "Microsoft Teams", "ms-teams", "Notion", "Postman",
-    "Microsoft VS Code", "Code", "Programs\\Python",
-    "Docker Desktop", "Steam", "Epic Games", "Ubisoft",
-    "1Password", "Bitwarden", "Proton", "node_modules",
-    "OneDrive", "WindowsApps", "WinGet", "squirrel.windows",
-    "Plutonium", "cursor", "Claude", "Amazon Games",
-    "NuGet", "npm", "pip", "cargo",
-    "Git\\usr\\bin"
-  ],
+  "TrustedAppDirs": [],
   "TrustedDomainSuffixes": [
     ".microsoft.com", ".windowsupdate.com", ".akamaized.net",
     ".cloudfront.net", ".slack-msgs.com", ".googleapis.com",
@@ -79,8 +68,5 @@
   "KnownDNSServers": ["8.8.8.8","8.8.4.4","1.1.1.1","1.0.0.1","9.9.9.9","149.112.112.112","208.67.222.222","208.67.220.220","76.76.2.0","76.76.10.0"],
   "AbuseIPDBMaxChecks": 30,
   "MaxVTLookups": 4,
-  "Suppressions": [
-    { "rule": "AIH-BASE-NEW-PORT", "key": "6463", "reason": "Discord RPC — expected on this machine" },
-    { "rule": "AIH-PROC-UNQUOTED-SERVICE-PATH", "reason": "Vendor bug, not exploitable — no write access to intermediate paths" }
-  ]
+  "Suppressions": []
 }
