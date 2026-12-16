@@ -293,6 +293,31 @@ function Write-OutputFile {
     }
 }
 
+function Save-PartialScan {
+    <#
+        Writes the findings collected so far to AmIHacked_<timestamp>_partial.json when a scan is interrupted
+        (Ctrl+C) or crashes before the report step, marked as incomplete and listing the modules that finished.
+    #>
+    param([string]$OutputPath, [string]$Timestamp, [string[]]$ModulesCompleted)
+    try {
+        if (-not (Test-Path -LiteralPath $OutputPath)) { New-Item -ItemType Directory -Path $OutputPath -Force | Out-Null }
+        $partialFile = Join-Path $OutputPath "AmIHacked_${Timestamp}_partial.json"
+        $partial = ConvertTo-ExportValue ([ordered]@{
+            Version          = $script:Version
+            Incomplete       = $true
+            Interrupted      = $true
+            ModulesCompleted = @($ModulesCompleted)
+            SystemInfo       = $script:SystemInfo
+            Findings         = @($script:Findings)
+            CheckErrors      = @($script:CheckErrors)
+        })
+        Write-OutputFile -Path $partialFile -Content ($partial | ConvertTo-Json -Depth 8)
+        Write-Host (Invoke-Redact "  [!] Scan interrupted. Findings so far ($(@($script:Findings).Count)) saved to: $partialFile") -ForegroundColor Yellow
+    } catch {
+        Write-Host (Invoke-Redact "  [!] Scan interrupted, and the partial results could not be saved: $_") -ForegroundColor Red
+    }
+}
+
 function Read-JsonFile {
     <# Parses a JSON file as UTF-8 (with or without BOM) on every PowerShell version; 5.1 would otherwise read it as ANSI. #>
     param([string]$Path)

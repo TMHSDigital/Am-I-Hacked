@@ -1230,6 +1230,23 @@ try {
         Assert-True $cbRefused "-CreateBaseline is refused when the scan found CRITICAL findings"
         Assert-True ((Test-Path $cbBaseline) -and (Read-JsonFile $cbBaseline).Verdict -eq "COMPROMISED") "-CreateBaseline -Force creates it and records the verdict"
 
+        Write-TestHeader "Interrupted Scan Keeps Partial Results"
+        $intDir = Join-Path $testTempDir "reports_interrupted"
+        New-Item -ItemType Directory -Path $intDir -Force | Out-Null
+        $intPs = [powershell]::Create()
+        [void]$intPs.AddScript("& '$repoRoot\AmIHacked.ps1' -OutputPath '$intDir' -Offline -CIMode -Modules Processes,FileSystem -SkipModules Baseline")
+        $intHandle = $intPs.BeginInvoke()
+        # Stop (as Ctrl+C does) once the first module has finished ("Done" from Write-SectionEnd)
+        $intWatch = [Diagnostics.Stopwatch]::StartNew()
+        while (-not $intHandle.IsCompleted -and $intWatch.Elapsed.TotalSeconds -lt 120 -and
+               -not @($intPs.Streams.Information | Where-Object { "$($_.MessageData)" -match '^Done' }).Count) { Start-Sleep -Milliseconds 200 }
+        $intStopped = -not $intHandle.IsCompleted
+        $intPs.Stop()
+        $intPs.Dispose()
+        $intPartial = Get-ChildItem $intDir -Filter "*_partial.json" | Select-Object -First 1
+        $intJson = if ($intPartial) { Get-Content $intPartial.FullName -Raw | ConvertFrom-Json } else { $null }
+        Assert-True ((-not $intStopped) -or ($intJson -and $intJson.Incomplete -and @($intJson.ModulesCompleted).Count -ge 1 -and @($intJson.ModulesCompleted).Count -lt 2)) "A scan stopped mid-way (Ctrl+C) saves its findings so far as a partial JSON marked incomplete" "stopped=$intStopped partial=$([bool]$intPartial) completed=$(@($intJson.ModulesCompleted) -join ',') incomplete=$($intJson.Incomplete)"
+
         Write-TestHeader "Documented CI Summary Recipe"
         # Exactly the recipe in README.md / CLAUDE.md: 2>&1 capture, split on the delimiter
         $recipeDir = Join-Path $testTempDir "reports_recipe"

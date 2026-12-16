@@ -293,32 +293,43 @@ $runnableModules = @($discoveredModules | Where-Object { $SkipModules -notcontai
 $moduleNames = ($runnableModules | ForEach-Object { $_.Name }) -join ", "
 Write-Status "Scanning $($runnableModules.Count) modules: $moduleNames"
 
-foreach ($mod in $discoveredModules) {
-    if ($SkipModules -contains $mod.Name) {
-        Write-Status "SKIPPING: $($mod.Description)" -Color DarkGray
-        continue
-    }
+# If the scan is interrupted (Ctrl+C) or crashes here, the finally block still saves what was found so far
+$scanFinished = $false
+$modulesCompleted = [System.Collections.Generic.List[string]]::new()
+try {
+    foreach ($mod in $discoveredModules) {
+        if ($SkipModules -contains $mod.Name) {
+            Write-Status "SKIPPING: $($mod.Description)" -Color DarkGray
+            continue
+        }
 
-    $modulePath = $mod.FullPath
-    if (-not (Test-Path $modulePath)) {
-        Write-Status "MODULE NOT FOUND: $modulePath" -Color Red
-        continue
-    }
+        $modulePath = $mod.FullPath
+        if (-not (Test-Path $modulePath)) {
+            Write-Status "MODULE NOT FOUND: $modulePath" -Color Red
+            continue
+        }
 
-    Write-Section $mod.Description
-    try {
-        . $modulePath
-        $functionName = "Invoke-$($mod.Name)Checks"
-        & $functionName
-    } catch {
-        Write-Host "  [" -NoNewline -ForegroundColor DarkGray
-        Write-Host "X" -NoNewline -ForegroundColor Red
-        Write-Host "] " -NoNewline -ForegroundColor DarkGray
-        Write-Host (Invoke-Redact "ERROR in $($mod.Name): $_") -ForegroundColor Red
-        [void]$script:CheckErrors.Add([PSCustomObject]@{ Module = $mod.Name; Check = "module"; Reason = (Invoke-Redact "$_") })
-        Add-Finding -Severity "INFO" -Category (Get-ModuleCategory $mod.Name) -RuleId "AIH-GEN-MODULE-ERROR" -Key "$($mod.Name)" -Title "Module Error" `
-            -Description "The $($mod.Description) module encountered an error: $_" `
-            -Remediation "Check that all dependencies are available and you have appropriate permissions."
+        Write-Section $mod.Description
+        try {
+            . $modulePath
+            $functionName = "Invoke-$($mod.Name)Checks"
+            & $functionName
+        } catch {
+            Write-Host "  [" -NoNewline -ForegroundColor DarkGray
+            Write-Host "X" -NoNewline -ForegroundColor Red
+            Write-Host "] " -NoNewline -ForegroundColor DarkGray
+            Write-Host (Invoke-Redact "ERROR in $($mod.Name): $_") -ForegroundColor Red
+            [void]$script:CheckErrors.Add([PSCustomObject]@{ Module = $mod.Name; Check = "module"; Reason = (Invoke-Redact "$_") })
+            Add-Finding -Severity "INFO" -Category (Get-ModuleCategory $mod.Name) -RuleId "AIH-GEN-MODULE-ERROR" -Key "$($mod.Name)" -Title "Module Error" `
+                -Description "The $($mod.Description) module encountered an error: $_" `
+                -Remediation "Check that all dependencies are available and you have appropriate permissions."
+        }
+        [void]$modulesCompleted.Add($mod.Name)
+    }
+    $scanFinished = $true
+} finally {
+    if (-not $scanFinished) {
+        Save-PartialScan -OutputPath $OutputPath -Timestamp $script:StartTime.ToString("yyyy-MM-dd_HHmmss") -ModulesCompleted @($modulesCompleted)
     }
 }
 
