@@ -1053,6 +1053,16 @@ try {
     Assert-True (@($script:Findings | Where-Object { $_.Title -like "Brute Force:*" }).Count -eq 0 -and
                  @($script:Findings | Where-Object { $_.Title -eq "Failed Logins (24h): 12 attempts" }).Count -eq 1) "Failed logons without a source IP are not reported as brute force"
 
+    Write-TestHeader "Built-In Accounts By RID"
+    function Get-LocalUser {
+        [PSCustomObject]@{ Name = "helpdesk"; Enabled = $true; Description = "Default support account"; PasswordLastSet = (Get-Date).AddHours(-2); PasswordRequired = $false; PasswordExpires = $null; SID = [PSCustomObject]@{ Value = "S-1-5-21-1-2-3-1105" } }
+        [PSCustomObject]@{ Name = "Administrateur"; Enabled = $true; Description = "Compte d'utilisateur d'administration"; PasswordLastSet = (Get-Date).AddHours(-2); PasswordRequired = $true; PasswordExpires = $null; SID = [PSCustomObject]@{ Value = "S-1-5-21-1-2-3-500" } }
+    }
+    $script:Findings = [System.Collections.ArrayList]::new()
+    Invoke-AccountsChecks *> $null
+    $ridKeys = @($script:Findings | Where-Object { $_.RuleId -like "AIH-ACCT-*" } | ForEach-Object { "$($_.RuleId)=$($_.Key)" })
+    Assert-True ($ridKeys -contains "AIH-ACCT-NEW-ACCOUNT=helpdesk" -and $ridKeys -contains "AIH-ACCT-NO-PASSWORD-REQUIRED=helpdesk" -and -not ($ridKeys -match "=Administrateur$")) "Account checks recognise built-in accounts by RID in any language, not by name or description" ($ridKeys -join ", ")
+
     Write-TestHeader "Brute Force Thresholds"
     $bfCases = @(@{ N = 9; Sev = $null }, @{ N = 10; Sev = "WARNING" }, @{ N = 49; Sev = "WARNING" }, @{ N = 50; Sev = "CRITICAL" })
     $bfWrong = foreach ($bfCase in $bfCases) {

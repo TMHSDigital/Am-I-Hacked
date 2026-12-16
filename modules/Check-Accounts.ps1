@@ -5,6 +5,20 @@ Category: Security
 Author: Am I Hacked Project
 #>
 
+function Get-AccountRid {
+    <# The relative ID (last SID component) of a local account, or $null. #>
+    param($User)
+    $sid = if ($User.SID -and $User.SID.PSObject.Properties["Value"]) { "$($User.SID.Value)" } else { "$($User.SID)" }
+    if ($sid -match '-(\d+)$') { return [int64]$Matches[1] }
+    return $null
+}
+
+function Test-IsBuiltInLocalAccount {
+    <# Administrator (500), Guest (501), DefaultAccount (503) and WDAGUtilityAccount (504), by RID in any language. #>
+    param($User)
+    return ((Get-AccountRid $User) -in @(500, 501, 503, 504))
+}
+
 function Test-LsaProtectionEnabled {
     <# RunAsPPL 1 (with UEFI lock) and 2 (without UEFI lock) both mean LSASS runs as a protected process. #>
     param($Value)
@@ -56,7 +70,8 @@ function Invoke-AccountsChecks {
 
             foreach ($user in $localUsers) {
                 try {
-                    if ($user.Enabled -and $user.Description -notmatch "Built-in" -and $user.Description -notmatch "Default") {
+                    # Built-in accounts are recognised by their well-known RID, never by name or description text
+                    if ($user.Enabled -and -not (Test-IsBuiltInLocalAccount $user)) {
                         if (-not $user.PasswordLastSet) {
                             Add-Finding -Severity "INFO" -Category "Account" `
                                 -RuleId "AIH-ACCT-NO-PASSWORD-DATE" -Key "$($user.Name)" `
@@ -93,7 +108,7 @@ function Invoke-AccountsChecks {
                                 -MITRE @("T1078.003")
                         }
 
-                        if ($null -eq $user.PasswordExpires -and $user.Enabled -and $user.Name -ne "Administrator") {
+                        if ($null -eq $user.PasswordExpires -and $user.Enabled -and (Get-AccountRid $user) -ne 500) {
                             Add-Finding -Severity "INFO" -Category "Account" `
                                 -RuleId "AIH-ACCT-PASSWORD-NEVER-EXPIRES" -Key "$($user.Name)" `
                                 -Title "Password Never Expires: $($user.Name)" `
