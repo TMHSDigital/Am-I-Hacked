@@ -177,6 +177,7 @@ This file is checked by `tests/Invoke-MockScan.ps1`: every rule ID in the code m
 | Rule ID | Severity | Finding | Key |
 |---|---|---|---|
 | `AIH-GEN-NOT-ADMIN` | INFO | Not Running as Administrator | — |
+| `AIH-GEN-TOOL-FOLDER-WRITABLE` | WARNING | Scanner Files Writable by Non-Administrators | tool folder |
 | `AIH-GEN-BASELINE-NOT-FOUND` | WARNING | Baseline File Not Found | — |
 | `AIH-GEN-NO-BASELINE` | INFO | No Baseline Found | — |
 | `AIH-GEN-SIGNATURES-DEGRADED` | WARNING | Signature Verification Degraded | — |

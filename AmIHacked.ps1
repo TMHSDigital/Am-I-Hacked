@@ -194,6 +194,27 @@ $isAdmin = ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIde
 )
 $script:IsAdmin = $isAdmin
 
+# Elevated: everything this run loads (scripts, modules, config, the auto-compared baseline) must not be
+# changeable by non-administrators, or code running as the normal user could change what runs as admin
+if ($isAdmin) {
+    $loadedPaths = @($PSScriptRoot, (Join-Path $PSScriptRoot "lib"), (Join-Path $PSScriptRoot "modules"), (Join-Path $PSScriptRoot "config")) +
+        @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter "*.ps1" -File -ErrorAction SilentlyContinue | ForEach-Object FullName) +
+        @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot "lib"), (Join-Path $PSScriptRoot "modules") -Filter "*.ps1" -File -ErrorAction SilentlyContinue | ForEach-Object FullName) +
+        @($ConfigPath, (Join-Path $OutputPath "baseline_latest.json") | Where-Object { Test-Path -LiteralPath $_ })
+    $writable = @(foreach ($lp in $loadedPaths | Where-Object { $_ -and (Test-Path -LiteralPath $_) }) {
+        $w = @(Get-NonAdminWriter $lp)
+        if ($w.Count -gt 0) { [PSCustomObject]@{ Path = $lp; Writers = $w -join ", " } }
+    })
+    if ($writable.Count -gt 0) {
+        Add-Finding -Severity "WARNING" -Category "General" -RuleId "AIH-GEN-TOOL-FOLDER-WRITABLE" -Key "$PSScriptRoot" `
+            -Title "Scanner Files Writable by Non-Administrators" `
+            -Description "This scan runs as Administrator, but $($writable.Count) of the files and folders it loads (scripts, modules, config or baseline) can be changed by non-administrator accounts ($(($writable | Select-Object -First 3 | ForEach-Object { "$($_.Path): $($_.Writers)" }) -join '; ')). Anything running as that user could change what this scan runs or reports. Results are only as trustworthy as these files." `
+            -Remediation "Keep the tool in a folder only administrators can change, for example: Move-Item $(ConvertTo-PSLiteral $PSScriptRoot) 'C:\Program Files\Am-I-Hacked'. Pin baselines with -BaselineHash." `
+            -Details @{ WritablePaths = @($writable | ForEach-Object { "$($_.Path) [$($_.Writers)]" }) } `
+            -MITRE @("T1574")
+    }
+}
+
 if (-not $script:NonInteractive) {
     Write-Banner
 } else {
@@ -360,6 +381,8 @@ Write-Section "Generating Report"
 
 if (-not (Test-Path $OutputPath)) {
     New-Item -ItemType Directory -Path $OutputPath -Force | Out-Null
+    # A folder this run created holds only reports: restrict it (an existing folder you chose keeps its ACL; each file is restricted)
+    Set-PrivateAcl $OutputPath
 }
 
 $timestamp = $script:StartTime.ToString("yyyy-MM-dd_HHmmss")

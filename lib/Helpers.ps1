@@ -336,6 +336,51 @@ function ConvertTo-ExportValue {
     return "$Value"
 }
 
+function Set-PrivateAcl {
+    <#
+        Replaces a file's or folder's ACL with one that grants only the current user, Administrators and SYSTEM
+        (no inherited entries). Reports and baselines describe the machine and can contain command lines and names.
+    #>
+    param([string]$Path)
+    try {
+        $acl = Get-Acl -LiteralPath $Path -ErrorAction Stop
+        $acl.SetAccessRuleProtection($true, $false)
+        foreach ($rule in @($acl.Access)) { [void]$acl.RemoveAccessRule($rule) }
+        $isDir = Test-Path -LiteralPath $Path -PathType Container
+        $inherit = if ($isDir) { [System.Security.AccessControl.InheritanceFlags]"ContainerInherit, ObjectInherit" } else { [System.Security.AccessControl.InheritanceFlags]::None }
+        foreach ($sid in @([Security.Principal.WindowsIdentity]::GetCurrent().User.Value, "S-1-5-32-544", "S-1-5-18")) {
+            $rule = New-Object System.Security.AccessControl.FileSystemAccessRule(
+                (New-Object System.Security.Principal.SecurityIdentifier $sid), "FullControl", $inherit,
+                [System.Security.AccessControl.PropagationFlags]::None, "Allow")
+            $acl.AddAccessRule($rule)
+        }
+        Set-Acl -LiteralPath $Path -AclObject $acl -ErrorAction Stop
+    } catch {
+        Write-Verbose "Could not restrict access to '$Path': $_"
+    }
+}
+
+function Get-NonAdminWriter {
+    <#
+        Principals other than SYSTEM, Administrators and TrustedInstaller that can change a file or folder
+        (write, append/create, change permissions or take ownership), including a non-admin owner.
+    #>
+    param([string]$Path)
+    $trusted = @("S-1-5-18", "S-1-5-32-544", "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464", "S-1-3-0")
+    try { $acl = Get-Acl -LiteralPath $Path -ErrorAction Stop } catch { return @() }
+    $writers = @()
+    foreach ($ace in @($acl.Access)) {
+        if ("$($ace.AccessControlType)" -ne "Allow") { continue }
+        if ($ace.PropagationFlags -band [System.Security.AccessControl.PropagationFlags]::InheritOnly) { continue }
+        if (([int64]$ace.FileSystemRights -band 0xC0006) -eq 0) { continue }   # WriteData/CreateFiles, AppendData, ChangePermissions, TakeOwnership
+        $sid = try { $ace.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } catch { "$($ace.IdentityReference)" }
+        if ($sid -notin $trusted) { $writers += "$($ace.IdentityReference)" }
+    }
+    $ownerSid = try { (New-Object Security.Principal.NTAccount $acl.Owner).Translate([Security.Principal.SecurityIdentifier]).Value } catch { "" }
+    if ($ownerSid -and $ownerSid -notin $trusted) { $writers += "$($acl.Owner) (owner)" }
+    return @($writers | Sort-Object -Unique)
+}
+
 function Write-OutputFile {
     <#
         Writes UTF-8 text (no BOM) atomically: to a temporary file next to the target, then renamed over it,
@@ -347,6 +392,7 @@ function Write-OutputFile {
     try {
         [System.IO.File]::WriteAllText($tmp, $Content, [System.Text.UTF8Encoding]::new($false))
         Move-Item -LiteralPath $tmp -Destination $Path -Force -ErrorAction Stop
+        Set-PrivateAcl $Path
     } catch {
         Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
         throw

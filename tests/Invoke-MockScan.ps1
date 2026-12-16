@@ -372,6 +372,14 @@ try {
     $consoleOut = (@(Write-Status "Value $ctl" 6>&1) | ForEach-Object { "$($_.MessageData)" }) -join ""
     Assert-True ((ConvertTo-ConsoleText $ctl) -eq "name\u001B]0;x\u0007\u009B2K" -and $consoleOut -notmatch "[\x00-\x08\x0B-\x1F\x7F\x80-\x9F]") "Console output shows control characters as \uXXXX instead of sending them to the terminal" $consoleOut
 
+    Write-TestHeader "File Access"
+    $aclFile = Join-Path $testTempDir "acl_test.json"
+    Write-OutputFile -Path $aclFile -Content "{}"
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $aclSids = @((Get-Acl -LiteralPath $aclFile).Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } | Sort-Object -Unique)
+    Assert-True ((Get-Acl -LiteralPath $aclFile).AreAccessRulesProtected -and @($aclSids | Where-Object { $_ -notin @($me, "S-1-5-32-544", "S-1-5-18") }).Count -eq 0) "Output files are readable only by the current user, Administrators and SYSTEM" ($aclSids -join ", ")
+    Assert-True (@(Get-NonAdminWriter $testTempDir).Count -gt 0 -and @(Get-NonAdminWriter (Join-Path $env:SystemRoot "System32\kernel32.dll")).Count -eq 0) "Files a normal user can change are told apart from administrator-only system files"
+
     Write-TestHeader "Report Escaping And Copy Commands"
     $escFindings = [System.Collections.ArrayList]::new()
     $escFindings.Add([PSCustomObject]@{ Severity = "WARNING"; Category = "Unit"; Title = "e1"; Description = "a <script>x</script> b"; Remediation = "If unexpected, disable it: Disable-ScheduledTask -TaskName 'T' -TaskPath '\'"; Details = @{ P = '</pre><script>1</script>' }; MITRE = @("T1059.001") }) | Out-Null
