@@ -368,6 +368,9 @@ try {
     $catHtml = Get-Content $catReport -Raw
     Assert-True ($script:CategoryDisplayNames["Process"] -eq "Process & Service Analysis" -and $catHtml -match "Process &amp; Service Analysis" -and $catHtml -notmatch "&amp;amp;" -and $catHtml -notmatch "<b>Custom" -and $catHtml -match "&lt;b&gt;Custom") "Category names are plain text and HTML-encoded once in the report"
 
+    Write-TestHeader "Report Search"
+    Assert-True ($catHtml -match 'id="finding-search"' -and $catHtml -match 'function applyFilters' -and $catHtml -match 'data-search="c1 [^"]*process"' -and $catHtml -match 'data-search="c2 [^"]*&lt;b&gt;custom&lt;/b&gt;"') "The report has a search box, and each finding carries escaped, lower-cased search text (title, rule, key, category)"
+
     Write-TestHeader "IP Helpers"
     Assert-True ((Test-IPInCIDR "8.8.8.8" "0.0.0.0/0") -and (Test-IPInCIDR "20.1.2.3" "20.0.0.0/8") -and -not (Test-IPInCIDR "21.1.2.3" "20.0.0.0/8")) "Test-IPInCIDR handles /0 and /8"
     Assert-True ((Test-IPInCIDR "1.2.3.4" "1.2.3.4/32") -and -not (Test-IPInCIDR "1.2.3.5" "1.2.3.4/32")) "Test-IPInCIDR handles /32"

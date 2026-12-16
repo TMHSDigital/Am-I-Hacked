@@ -143,7 +143,7 @@ function Generate-HtmlReport {
             }
 
             $findingsHtml += @"
-                <div class="finding finding-$sevClass" data-severity="$sevClass">
+                <div class="finding finding-$sevClass" data-severity="$sevClass" data-search="$([System.Net.WebUtility]::HtmlEncode(("$($finding.Title) $($finding.RuleId) $($finding.Key) $($finding.Category)").ToLowerInvariant()))">
                     <div class="finding-header">
                         <span class="sev-indicator sev-$sevClass"></span>
                         <span class="finding-severity">$($finding.Severity)</span>
@@ -464,6 +464,17 @@ function Generate-HtmlReport {
             gap: 0.5rem;
             margin-bottom: 2rem;
             flex-wrap: wrap;
+        }
+
+        .filter-search {
+            margin-left: auto;
+            min-width: 220px;
+            padding: 6px 10px;
+            border-radius: 6px;
+            border: 1px solid rgba(148, 163, 184, 0.35);
+            background: transparent;
+            color: inherit;
+            font: inherit;
         }
 
         .filter-btn {
@@ -818,6 +829,7 @@ function Generate-HtmlReport {
             <button class="filter-btn" onclick="filterFindings(this, 'critical')">Critical ($critCount)</button>
             <button class="filter-btn" onclick="filterFindings(this, 'warning')">Warning ($warnCount)</button>
             <button class="filter-btn" onclick="filterFindings(this, 'info')">Info ($infoCount)</button>
+            <input id="finding-search" class="filter-search" type="search" placeholder="Search title, rule ID, key..." aria-label="Search findings" oninput="applyFilters()">
         </div>
 
         ${findingsHtml}
@@ -849,11 +861,23 @@ function Generate-HtmlReport {
             }
         }
 
+        var currentLevel = 'all';
         function filterFindings(btn, level) {
             document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
             btn.classList.add('active');
+            currentLevel = level;
+            applyFilters();
+        }
+
+        // Severity button and search box combine: a finding shows when it matches both
+        function applyFilters() {
+            var box = document.getElementById('finding-search');
+            var terms = (box ? box.value : '').toLowerCase().split(/\s+/).filter(t => t);
             document.querySelectorAll('.finding').forEach(f => {
-                f.style.display = (level === 'all' || f.dataset.severity === level) ? 'block' : 'none';
+                var levelOk = (currentLevel === 'all' || f.dataset.severity === currentLevel);
+                var text = f.dataset.search || '';
+                var searchOk = terms.every(t => text.indexOf(t) !== -1);
+                f.style.display = (levelOk && searchOk) ? 'block' : 'none';
             });
         }
 
