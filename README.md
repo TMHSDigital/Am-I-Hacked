@@ -393,7 +393,7 @@ Nothing, by default. Without API keys (or with `-Offline`) the scan makes no req
 | Public IPs of external connections | AbuseIPDB | Only with an `AbuseIPDBKey`, not in `-Offline`, capped by `AbuseIPDBMaxChecks` |
 | Reverse-DNS lookups of external connection IPs | Your configured DNS resolver | Always, the same as any normal name lookup |
 
-Reports are written locally to `reports\` (gitignored). Use `-Redact` before sharing a report or screenshot: it masks your computer name, username, domain, and profile paths everywhere in the output.
+Reports are written locally to `reports\` (gitignored). Use `-Redact` before sharing a report or screenshot: it masks your computer name, username, domain, and profile paths everywhere in the output. Baseline files are the exception: they keep this machine's account names and paths so later scans can compare them, so share the baseline hash rather than the file.
 
 ---
 

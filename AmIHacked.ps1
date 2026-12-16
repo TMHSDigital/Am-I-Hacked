@@ -142,18 +142,8 @@ $SkipModules = $moduleSelection.Skip
 # ── Redact Map ───────────────────────────────────────────────────────────────
 
 if ($script:RedactMode) {
-    # Ordered: the profile path is replaced before the bare username, so a profile folder
-    # whose name differs from USERNAME still becomes C:\Users\REDACTED-USER.
-    $script:RedactMap = [ordered]@{}
-    $rUser = $env:USERNAME
-    $rComp = $env:COMPUTERNAME
-    $rDomain = $env:USERDOMAIN
-    if ($env:USERPROFILE) { $script:RedactMap[$env:USERPROFILE] = Join-Path (Split-Path $env:USERPROFILE -Parent) "REDACTED-USER" }
-    if ($rUser)   { $script:RedactMap[$rUser]   = "REDACTED-USER" }
-    if ($rComp)   { $script:RedactMap[$rComp]   = "REDACTED-PC" }
-    if ($rDomain -and $rDomain -ne $rComp) {
-        $script:RedactMap[$rDomain] = "REDACTED-DOMAIN"
-    }
+    $script:RedactMap = New-RedactMap -UserProfile $env:USERPROFILE -UserName $env:USERNAME `
+        -MachineName $env:COMPUTERNAME -Domain $env:USERDOMAIN -ShortProfile (Get-ShortPath $env:USERPROFILE)
 }
 
 # ── Load Config (silent — summary printed after banner) ──────────────────────

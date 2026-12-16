@@ -207,6 +207,13 @@ try {
     $script:RedactMode = $true
     $script:RedactMap = [ordered]@{ "C:\Users\Jane.Doe" = "C:\Users\REDACTED-USER"; "jdoe" = "REDACTED-USER"; "WS-01" = "REDACTED-PC" }
     Assert-True ((Invoke-Redact "Path C:\Users\Jane.Doe\x on ws-01 by JDOE") -eq "Path C:\Users\REDACTED-USER\x on REDACTED-PC by REDACTED-USER") "Invoke-Redact replaces profile path, host and user case-insensitively"
+    $mapBefore = $script:RedactMap
+    $rmap = New-RedactMap -UserProfile "C:\Users\Jane.Doe.Contoso" -UserName "jdoe" -MachineName "WS-01" -Domain "CONTOSO" -ShortProfile "C:\Users\JANEDO~1"
+    $script:RedactMap = $rmap
+    Assert-True ((Invoke-Redact "Temp C:\Users\JANEDO~1\AppData\Local\Temp\x.ps1 and C:\Users\Jane.Doe.Contoso\y") -eq "Temp C:\Users\REDACTED-USER\AppData\Local\Temp\x.ps1 and C:\Users\REDACTED-USER\y") "The 8.3 short form of the profile path is redacted too"
+    $verboseRecord = Write-Verbose "Could not read C:\Users\Jane.Doe.Contoso\x on WS-01" -Verbose 4>&1
+    Assert-True ("$($verboseRecord.Message)" -eq "Could not read C:\Users\REDACTED-USER\x on REDACTED-PC") "Verbose messages are redacted" "$($verboseRecord.Message)"
+    $script:RedactMap = $mapBefore
     $savedMap = $script:RedactMap
     $script:RedactMap = [ordered]@{ "C:\Users\admin" = "C:\Users\REDACTED-USER"; "admin" = "REDACTED-USER" }
     $tokenRed = Invoke-Redact "Run as Administrator: Add-LocalGroupMember -Group 'Administrators' -Member 'admin'. Path C:\Users\admin\x, user admin, C:\Users\admin2"
@@ -918,6 +925,12 @@ try {
         $identityValues = @($env:USERNAME, $env:COMPUTERNAME, $env:USERDOMAIN) | Where-Object { $_ } | Select-Object -Unique
         $leaks = @($ciOutput | ForEach-Object { "$_" } | Where-Object { $line = $_; @($identityValues | Where-Object { $line -match [regex]::Escape($_) }).Count -gt 0 })
         Assert-True ($leaks.Count -eq 0) "CIMode output contains no username, computer name or domain" "$($leaks.Count) lines, e.g. $(($leaks | Select-Object -First 2) -join ' | ' -replace [regex]::Escape($env:USERNAME), '<user>')"
+        $verboseDir = Join-Path $testTempDir "reports_verbose"
+        New-Item -ItemType Directory -Path $verboseDir -Force | Out-Null
+        $verboseOut = & "$repoRoot\AmIHacked.ps1" -OutputPath $verboseDir -Offline -CIMode -VerboseOutput -Modules FileSystem -SkipModules Baseline *>&1
+        $verboseLines = @($verboseOut | Where-Object { $_ -is [System.Management.Automation.VerboseRecord] } | ForEach-Object { "$($_.Message)" })
+        $verboseLeaks = @($verboseLines | Where-Object { $line = $_; @($identityValues | Where-Object { $line -match ('(?<![A-Za-z0-9_])' + [regex]::Escape($_) + '(?![A-Za-z0-9_-])') }).Count -gt 0 })
+        Assert-True ($verboseLeaks.Count -eq 0) "Verbose output contains no username, computer name or domain under -CIMode" "$($verboseLeaks.Count) of $($verboseLines.Count) verbose lines"
         if ($ciOutputStr -match "---AMIHACKED-SUMMARY-JSON---") {
             $jsonLine = ($ciOutputStr -split "---AMIHACKED-SUMMARY-JSON---")[-1].Trim()
             try {

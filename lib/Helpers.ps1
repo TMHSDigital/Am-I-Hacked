@@ -335,6 +335,44 @@ function Get-UniqueDirectory {
 
 # ── Redaction ────────────────────────────────────────────────────────────────
 
+function Get-ShortPath {
+    <# The 8.3 short form of an existing folder (as %TEMP% often uses it), or $null when it has none or 8.3 names are off. #>
+    param([string]$Path)
+    if (-not $Path -or -not (Test-Path -LiteralPath $Path -PathType Container)) { return $null }
+    try {
+        $short = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($Path).ShortPath
+        if ($short -and $short -ne $Path) { return $short }
+    } catch {
+        Microsoft.PowerShell.Utility\Write-Verbose "No short path for the profile: $($_.Exception.Message)"
+    }
+    return $null
+}
+
+function New-RedactMap {
+    <#
+        Ordered replacements for -Redact: the profile path (long and 8.3 forms) before the bare username,
+        so a profile folder whose name differs from USERNAME still becomes C:\Users\REDACTED-USER.
+    #>
+    param([string]$UserProfile, [string]$UserName, [string]$MachineName, [string]$Domain, [string]$ShortProfile)
+    $map = [ordered]@{}
+    if ($UserProfile) {
+        $redactedProfile = Join-Path (Split-Path $UserProfile -Parent) "REDACTED-USER"
+        $map[$UserProfile] = $redactedProfile
+        if ($ShortProfile -and $ShortProfile -ne $UserProfile) { $map[$ShortProfile] = $redactedProfile }
+    }
+    if ($UserName)     { $map[$UserName] = "REDACTED-USER" }
+    if ($MachineName) { $map[$MachineName] = "REDACTED-PC" }
+    if ($Domain -and $Domain -ne $MachineName) { $map[$Domain] = "REDACTED-DOMAIN" }
+    return $map
+}
+
+function Write-Verbose {
+    <# Verbose messages carry paths and names too: redact them like every other output. #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory, Position = 0, ValueFromPipeline)][AllowEmptyString()][string]$Message)
+    process { Microsoft.PowerShell.Utility\Write-Verbose -Message (Invoke-Redact $Message) }
+}
+
 function Invoke-Redact {
     param([string]$Text)
     if (-not $script:RedactMode -or -not $Text) { return $Text }
@@ -1306,6 +1344,9 @@ function Export-Baseline {
         $baselineSha = (Get-FileHash -Path $FilePath -Algorithm SHA256).Hash
         Write-Status "Baseline SHA-256: $baselineSha" -Color Green
         Write-Status "Store this hash (or a copy of the baseline) off this machine, then pass -BaselineHash $baselineSha on later scans." -Color DarkGray
+        if ($script:RedactMode) {
+            Write-Status "Note: the baseline itself is not redacted. It lists this machine's accounts, services and paths so later scans can compare them; share only the hash." -Color DarkGray
+        }
         return $true
     } catch {
         Add-CheckError -Module "Output" -Check "Baseline export" -Reason "$_"
