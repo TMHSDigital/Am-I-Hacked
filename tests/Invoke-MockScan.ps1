@@ -1054,7 +1054,17 @@ try {
         Services = @("KnownSvc")
         Users    = @("alice")
         Run      = @{ "OneDrive" = "C:\OneDrive.exe" }
+        Admins   = @("S-1-5-21-1-2-3-500")
+        Startup  = @("C:\Users\u\Startup\notes.lnk")
+        Certs    = @("AAAA1111")
+        Ifeo     = @()
+        Wmi      = @("SCM Event Log Filter -> SCM Event Log Consumer")
     }
+    function Get-BaselineAdminMember { $script:MockState.Admins }
+    function Get-BaselineStartupItem { $script:MockState.Startup }
+    function Get-BaselineRootCertificate { $script:MockState.Certs }
+    function Get-BaselineIfeoDebugger { $script:MockState.Ifeo }
+    function Get-BaselineWmiSubscription { $script:MockState.Wmi }
     function Get-NetTCPConnection { [CmdletBinding()] param([string]$State) foreach ($p in $script:MockState.Ports) { [PSCustomObject]@{ LocalPort = $p; LocalAddress = "0.0.0.0"; OwningProcess = 4 } } }
     function Get-CimInstance { [CmdletBinding()] param([Parameter(Position = 0)][string]$ClassName) if ($ClassName -eq "Win32_Service") { foreach ($n in $script:MockState.Services) { [PSCustomObject]@{ Name = $n; DisplayName = $n; PathName = "C:\svc\$n.exe"; StartName = "LocalSystem"; StartMode = "Auto" } } } }
     function Get-LocalUser { [CmdletBinding()] param() foreach ($n in $script:MockState.Users) { [PSCustomObject]@{ Name = $n; Enabled = $true; SID = "S-1-5-21-1-2-3-1001" } } }
@@ -1069,12 +1079,17 @@ try {
     [void](Export-Baseline -FilePath $stateBaseline *> $null)
     $script:Findings = [System.Collections.ArrayList]::new()
     Compare-Baseline -BaselinePath $stateBaseline *> $null
-    $unchanged = @($script:Findings | Where-Object { $_.RuleId -in @("AIH-BASE-NEW-PORT", "AIH-BASE-NEW-SERVICE", "AIH-BASE-NEW-ACCOUNT", "AIH-BASE-NEW-AUTORUN") })
+    $unchanged = @($script:Findings | Where-Object { $_.RuleId -like "AIH-BASE-NEW-*" })
     Assert-True ($unchanged.Count -eq 0) "Comparing an unchanged system with its own baseline reports nothing" (($unchanged | ForEach-Object Title) -join ", ")
     $script:MockState.Ports += @(4444, 60000)
     $script:MockState.Services += "EvilSvc"
     $script:MockState.Users += "backdoor"
     $script:MockState.Run["Updater"] = "C:\Users\Public\u.exe"
+    $script:MockState.Admins += "S-1-5-21-1-2-3-1009"
+    $script:MockState.Startup += "C:\Users\u\Startup\evil.exe"
+    $script:MockState.Certs += "BBBB2222"
+    $script:MockState.Ifeo += "sethc.exe=C:\Windows\System32\cmd.exe"
+    $script:MockState.Wmi += "Evil Filter -> Evil Consumer"
     $script:Findings = [System.Collections.ArrayList]::new()
     Compare-Baseline -BaselinePath $stateBaseline *> $null
     $byRule = { param($r) @($script:Findings | Where-Object { $_.RuleId -eq $r }) }
@@ -1083,8 +1098,15 @@ try {
               ((& $byRule "AIH-BASE-NEW-ACCOUNT").Key -join ",") -eq "backdoor" -and (& $byRule "AIH-BASE-NEW-ACCOUNT")[0].Severity -eq "CRITICAL" -and
               ((& $byRule "AIH-BASE-NEW-AUTORUN").Key -join ",") -eq "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run\Updater"
     Assert-True $baseOk "New port (not ephemeral), service, account (CRITICAL) and Run value are each reported once; known ones are not" (($script:Findings | Where-Object { $_.RuleId -like "AIH-BASE-NEW-*" } | ForEach-Object { "$($_.RuleId)=$($_.Key)" }) -join ", ")
+    $extraOk = ((& $byRule "AIH-BASE-NEW-ADMIN").Key -join ",") -eq "S-1-5-21-1-2-3-1009" -and (& $byRule "AIH-BASE-NEW-ADMIN")[0].Severity -eq "CRITICAL" -and
+               ((& $byRule "AIH-BASE-NEW-STARTUP-ITEM").Key -join ",") -eq "C:\Users\u\Startup\evil.exe" -and
+               ((& $byRule "AIH-BASE-NEW-ROOT-CERT").Key -join ",") -eq "BBBB2222" -and
+               ((& $byRule "AIH-BASE-NEW-IFEO-DEBUGGER").Key -join ",") -eq "sethc.exe=C:\Windows\System32\cmd.exe" -and
+               ((& $byRule "AIH-BASE-NEW-WMI-SUBSCRIPTION").Key -join ",") -eq "Evil Filter -> Evil Consumer"
+    Assert-True $extraOk "New Administrators members, Startup items, root certificates, IFEO debuggers and WMI subscriptions are each reported once" (($script:Findings | Where-Object { $_.RuleId -like "AIH-BASE-NEW-*" } | ForEach-Object { "$($_.RuleId)=$($_.Key)" }) -join ", ")
     Remove-Item Function:\Get-NetTCPConnection, Function:\Get-CimInstance, Function:\Get-LocalUser, Function:\Get-ItemProperty
     Remove-Item Function:\Get-ScheduledTask, Function:\Get-MpPreference
+    . "$repoRoot\lib\Helpers.ps1"
 
     Write-TestHeader "Baseline Integrity"
     $goodHash = (Get-FileHash $legacyBaseline -Algorithm SHA256).Hash

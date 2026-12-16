@@ -79,7 +79,7 @@ The report opens in your browser when the scan finishes, usually in under a minu
 .\AmIHacked.ps1 -BaselineHash <sha256-from-step-1>
 ```
 
-Baselines enable **change detection**, the most useful signal for catching compromises. New ports, services, accounts, autorun entries, scheduled tasks (including changed task actions), and Defender exclusions are flagged against your snapshot.
+Baselines enable **change detection**, the most useful signal for catching compromises. New ports, services, accounts, Administrators members, autorun entries, Startup folder items, scheduled tasks (including changed task actions), Defender exclusions, IFEO debuggers, WMI event subscriptions and trusted root certificates are flagged against your snapshot.
 
 > Baselines are only written when you pass `-CreateBaseline`. A scan of a compromised system never overwrites your clean baseline, and `-CreateBaseline` refuses to snapshot a scan that found CRITICAL findings unless you add `-Force`.
 > Anything with write access to the `reports` folder could still edit it, so keep the SHA-256 printed by `-CreateBaseline` (or a copy of the baseline) on removable or remote storage and pass it back with `-BaselineHash`. Scans also report an INFO when the baseline file was modified after it was created.

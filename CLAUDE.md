@@ -84,7 +84,7 @@ Copied from `config/config.example.json`. Controls:
 
 ### Baseline System
 
-`-CreateBaseline` snapshots ports, services, accounts, Run keys, scheduled tasks, and Defender exclusions to JSON; `Compare-Baseline` flags new items in each (and changed scheduled task actions). Baselines are **never auto-overwritten** — this is intentional to prevent a compromised system from poisoning its own baseline. Baseline comparison can be skipped with `-SkipModules Baseline`. Ephemeral ports (49152-65535) are excluded from baseline diffs.
+`-CreateBaseline` snapshots ports, services, accounts, Administrators members, Run keys, Startup folder items, scheduled tasks, Defender exclusions, IFEO debuggers, WMI event subscriptions and root certificates to JSON; `Compare-Baseline` flags new items in each (and changed scheduled task actions). Sets added after older baselines were written are only compared when the baseline has them. Baselines are **never auto-overwritten** — this is intentional to prevent a compromised system from poisoning its own baseline. Baseline comparison can be skipped with `-SkipModules Baseline`. Ephemeral ports (49152-65535) are excluded from baseline diffs.
 
 ### Redaction System
 

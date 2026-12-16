@@ -152,6 +152,11 @@ This file is checked by `tests/Invoke-MockScan.ps1`: every rule ID in the code m
 | `AIH-BASE-NEW-SERVICE` | WARNING | New Service: … | service name |
 | `AIH-BASE-NEW-ACCOUNT` | CRITICAL | New Local Account: … | account name |
 | `AIH-BASE-NEW-AUTORUN` | WARNING | New Autorun Entry: … | registry key\value name |
+| `AIH-BASE-NEW-ADMIN` | CRITICAL | New Administrators Member: … | member SID |
+| `AIH-BASE-NEW-STARTUP-ITEM` | WARNING | New Startup Folder Item: … | file path |
+| `AIH-BASE-NEW-ROOT-CERT` | WARNING | New Trusted Root Certificate: … | thumbprint |
+| `AIH-BASE-NEW-IFEO-DEBUGGER` | CRITICAL | New IFEO Debugger: … | target=debugger |
+| `AIH-BASE-NEW-WMI-SUBSCRIPTION` | WARNING | New WMI Event Subscription: … | filter -> consumer |
 | `AIH-BASE-NEW-TASK` | WARNING | New Scheduled Task: … | task path and name |
 | `AIH-BASE-TASK-ACTION-CHANGED` | WARNING | Scheduled Task Action Changed: … | task path and name |
 | `AIH-BASE-NEW-EXCLUSION` | WARNING | New Defender Exclusion (…): … | exclusion type\|value |

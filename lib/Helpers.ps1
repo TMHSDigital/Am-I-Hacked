@@ -1456,6 +1456,50 @@ function Format-ByteSize {
 
 # ── Baseline Functions ───────────────────────────────────────────────────────
 
+# ── Baseline item enumerators (one string per item, compared case-insensitively) ──
+
+function Get-BaselineAdminMember {
+    <# SIDs of the local Administrators group members (falls back to the Accounts module's ADSI reader). #>
+    $members = @()
+    try {
+        $members = @(Get-LocalGroupMember -SID "S-1-5-32-544" -ErrorAction Stop)
+    } catch {
+        if (Get-Command Get-LocalAdminMember -ErrorAction SilentlyContinue) { $members = @(Get-LocalAdminMember) }
+    }
+    $members | ForEach-Object { if ("$($_.SID)") { "$($_.SID)" } else { "$($_.Name)" } }
+}
+
+function Get-BaselineStartupItem {
+    <# Files in the current user's and the all-users Startup folders. #>
+    foreach ($dir in @("$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup", "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\StartUp")) {
+        if (Test-Path -LiteralPath $dir) {
+            Get-ChildItem -LiteralPath $dir -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne "desktop.ini" } | ForEach-Object { $_.FullName }
+        }
+    }
+}
+
+function Get-BaselineRootCertificate {
+    <# Thumbprints in the machine's trusted root store. #>
+    try { Get-ChildItem Cert:\LocalMachine\Root -ErrorAction Stop | ForEach-Object { $_.Thumbprint } } catch { Write-Verbose "Root store not readable: $_" }
+}
+
+function Get-BaselineIfeoDebugger {
+    <# "target.exe=debugger" for every Image File Execution Options key with a Debugger value. #>
+    $ifeo = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options"
+    Get-ChildItem $ifeo -ErrorAction SilentlyContinue | ForEach-Object {
+        $dbg = (Get-ItemProperty $_.PSPath -Name "Debugger" -ErrorAction SilentlyContinue).Debugger
+        if ($dbg) { "$($_.PSChildName)=$dbg" }
+    }
+}
+
+function Get-BaselineWmiSubscription {
+    <# "filter -> consumer" for every WMI event binding in root\subscription. #>
+    try {
+        Get-CimInstance -Namespace "root\subscription" -ClassName __FilterToConsumerBinding -ErrorAction Stop |
+            ForEach-Object { "$($_.Filter.Name) -> $($_.Consumer.Name)" }
+    } catch { Write-Verbose "WMI subscriptions not readable: $_" }
+}
+
 function Export-Baseline {
     param(
         [string]$OutputPath,
@@ -1513,6 +1557,12 @@ function Export-Baseline {
                 Processes  = @(Select-MpExclusion @(try { (Get-MpPreference -ErrorAction SilentlyContinue).ExclusionProcess } catch { @() }))
                 Extensions = @(Select-MpExclusion @(try { (Get-MpPreference -ErrorAction SilentlyContinue).ExclusionExtension } catch { @() }))
             }
+
+            AdminGroupMembers = @(Get-BaselineAdminMember)
+            StartupItems      = @(Get-BaselineStartupItem)
+            RootCertificates  = @(Get-BaselineRootCertificate)
+            IfeoDebuggers     = @(Get-BaselineIfeoDebugger)
+            WmiSubscriptions  = @(Get-BaselineWmiSubscription)
         }
 
         Write-OutputFile -Path $FilePath -Content ($baseline | ConvertTo-Json -Depth 5)
@@ -1696,6 +1746,34 @@ function Compare-Baseline {
                                 -MITRE @("T1562.001")
                         }
                     }
+                }
+            }
+        }
+
+        # Items added to the baseline later: compared only when the baseline has them, so older baselines keep working
+        $extraSets = @(
+            @{ Prop = "AdminGroupMembers"; Get = { Get-BaselineAdminMember }; RuleId = "AIH-BASE-NEW-ADMIN"; Severity = "CRITICAL"; MITRE = "T1098"
+               Title = "New Administrators Member: {0}"; What = "Account '{0}' was added to the local Administrators group after the baseline"; Fix = "If unexpected, remove it: Remove-LocalGroupMember -SID 'S-1-5-32-544' -Member '{0}'" }
+            @{ Prop = "StartupItems"; Get = { Get-BaselineStartupItem }; RuleId = "AIH-BASE-NEW-STARTUP-ITEM"; Severity = "WARNING"; MITRE = "T1547.001"
+               Title = "New Startup Folder Item: {0}"; What = "'{0}' was added to a Startup folder after the baseline"; Fix = "If unexpected, delete the file: Remove-Item -LiteralPath '{0}'" }
+            @{ Prop = "RootCertificates"; Get = { Get-BaselineRootCertificate }; RuleId = "AIH-BASE-NEW-ROOT-CERT"; Severity = "WARNING"; MITRE = "T1553.004"
+               Title = "New Trusted Root Certificate: {0}"; What = "Root certificate {0} was added to the machine's trusted root store after the baseline (Windows also adds public roots automatically when it first meets them; check the issuer)"; Fix = "Inspect it: Get-ChildItem Cert:\LocalMachine\Root | Where-Object Thumbprint -eq '{0}' | Format-List *" }
+            @{ Prop = "IfeoDebuggers"; Get = { Get-BaselineIfeoDebugger }; RuleId = "AIH-BASE-NEW-IFEO-DEBUGGER"; Severity = "CRITICAL"; MITRE = "T1546.012"
+               Title = "New IFEO Debugger: {0}"; What = "An Image File Execution Options debugger was set after the baseline: {0}"; Fix = "Review HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options" }
+            @{ Prop = "WmiSubscriptions"; Get = { Get-BaselineWmiSubscription }; RuleId = "AIH-BASE-NEW-WMI-SUBSCRIPTION"; Severity = "WARNING"; MITRE = "T1546.003"
+               Title = "New WMI Event Subscription: {0}"; What = "WMI filter-to-consumer binding {0} was created after the baseline"; Fix = "Review it: Get-CimInstance -Namespace root\subscription -ClassName __FilterToConsumerBinding" }
+        )
+        foreach ($set in $extraSets) {
+            if (-not $old.PSObject.Properties[$set.Prop]) { continue }
+            $known = @($old.($set.Prop) | ForEach-Object { "$_".ToLowerInvariant() })
+            foreach ($item in @(& $set.Get)) {
+                if ("$item".ToLowerInvariant() -in $known) { continue }
+                switch ($set.RuleId) {
+                    "AIH-BASE-NEW-ADMIN" { Add-Finding -Severity "CRITICAL" -Category "Baseline" -RuleId "AIH-BASE-NEW-ADMIN" -Key "$item" -Title ($set.Title -f $item) -Description (($set.What -f $item) + " from $baselineWhen.") -Remediation ($set.Fix -f $item) -MITRE @($set.MITRE) }
+                    "AIH-BASE-NEW-STARTUP-ITEM" { Add-Finding -Severity "WARNING" -Category "Baseline" -RuleId "AIH-BASE-NEW-STARTUP-ITEM" -Key "$item" -Title ($set.Title -f (Split-Path "$item" -Leaf)) -Description (($set.What -f $item) + " from $baselineWhen.") -Remediation ($set.Fix -f $item) -MITRE @($set.MITRE) }
+                    "AIH-BASE-NEW-ROOT-CERT" { Add-Finding -Severity "WARNING" -Category "Baseline" -RuleId "AIH-BASE-NEW-ROOT-CERT" -Key "$item" -Title ($set.Title -f $item) -Description (($set.What -f $item) + " from $baselineWhen.") -Remediation ($set.Fix -f $item) -MITRE @($set.MITRE) }
+                    "AIH-BASE-NEW-IFEO-DEBUGGER" { Add-Finding -Severity "CRITICAL" -Category "Baseline" -RuleId "AIH-BASE-NEW-IFEO-DEBUGGER" -Key "$item" -Title ($set.Title -f $item) -Description (($set.What -f $item) + " (baseline from $baselineWhen).") -Remediation ($set.Fix -f $item) -MITRE @($set.MITRE) }
+                    "AIH-BASE-NEW-WMI-SUBSCRIPTION" { Add-Finding -Severity "WARNING" -Category "Baseline" -RuleId "AIH-BASE-NEW-WMI-SUBSCRIPTION" -Key "$item" -Title ($set.Title -f $item) -Description (($set.What -f $item) + " from $baselineWhen.") -Remediation ($set.Fix -f $item) -MITRE @($set.MITRE) }
                 }
             }
         }
