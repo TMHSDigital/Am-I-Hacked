@@ -663,6 +663,9 @@ function Get-DefaultConfig {
         CimTimeoutSeconds = 60
 
         Suppressions = @()
+
+        # Built-in detection rules to drop, per list key, e.g. @{ SuspiciousTempExtensions = @(".ps1") }
+        RemoveDefaults = [PSCustomObject]@{}
     }
 }
 
@@ -709,11 +712,25 @@ function Resolve-ModuleSelection {
     return [PSCustomObject]@{ Skip = @($skip); Unknown = $unknown; Valid = $valid }
 }
 
+# Detection-rule lists: user entries are added to the built-in rules (remove built-ins with RemoveDefaults).
+# Every other key, trust lists included, is replaced by the user's value when present.
+$script:AdditiveConfigKeys = @("SuspiciousParentChild", "SuspiciousTempExtensions", "BackdoorPorts")
+
+function Get-ConfigItemId {
+    <# Comparable identity of a list entry: Parent|Child for process rules, the lower-cased value otherwise. #>
+    param($Item)
+    $parent = if ($Item -is [System.Collections.IDictionary]) { $Item["Parent"] } else { $Item.Parent }
+    $child  = if ($Item -is [System.Collections.IDictionary]) { $Item["Child"] } else { $Item.Child }
+    if ($parent -or $child) { return "$parent|$child".ToLowerInvariant() }
+    return "$Item".ToLowerInvariant()
+}
+
 function Merge-Config {
     <#
-        Overlays the properties of a user config (from config.json) onto the built-in defaults, so a
-        config file written for an older version still gets defaults for keys added later.
-        A key present in the user file replaces the default value entirely (including empty arrays).
+        Overlays a user config (from config.json) onto the built-in defaults, so a config file written for an
+        older version still gets defaults for keys added later. For the detection-rule lists in
+        $script:AdditiveConfigKeys the user's entries are added to the built-in ones, and RemoveDefaults drops
+        specific built-in entries. Any other key present in the user file replaces the default entirely.
     #>
     param($Defaults, $UserConfig)
     $merged = [PSCustomObject]@{}
@@ -722,7 +739,24 @@ function Merge-Config {
     }
     if ($UserConfig) {
         foreach ($prop in $UserConfig.PSObject.Properties) {
-            $merged | Add-Member -NotePropertyName $prop.Name -NotePropertyValue $prop.Value -Force
+            $value = $prop.Value
+            if ($prop.Name -in $script:AdditiveConfigKeys -and $null -ne $value) {
+                $seen = @{}
+                $value = @(foreach ($item in @($merged.($prop.Name)) + @($value)) {
+                    if ($null -eq $item) { continue }
+                    $id = Get-ConfigItemId $item
+                    if (-not $seen.ContainsKey($id)) { $seen[$id] = $true; $item }
+                })
+            }
+            $merged | Add-Member -NotePropertyName $prop.Name -NotePropertyValue $value -Force
+        }
+        if ($UserConfig.RemoveDefaults) {
+            foreach ($rm in $UserConfig.RemoveDefaults.PSObject.Properties) {
+                if ($rm.Name -notin $script:AdditiveConfigKeys) { continue }
+                $drop = @(@($rm.Value) | ForEach-Object { Get-ConfigItemId $_ })
+                $kept = @(@($merged.($rm.Name)) | Where-Object { $null -ne $_ -and (Get-ConfigItemId $_) -notin $drop })
+                $merged | Add-Member -NotePropertyName $rm.Name -NotePropertyValue $kept -Force
+            }
         }
     }
     return $merged

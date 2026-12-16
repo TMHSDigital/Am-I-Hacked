@@ -69,5 +69,6 @@
   "AbuseIPDBMaxChecks": 30,
   "MaxVTLookups": 4,
   "CimTimeoutSeconds": 60,
-  "Suppressions": []
+  "Suppressions": [],
+  "RemoveDefaults": {}
 }

@@ -332,7 +332,7 @@ Then edit `config/config.json` (gitignored, so API keys stay local):
 
 > The example matches the built-in defaults, so copying it changes nothing until you edit it. Add trust entries and suppressions only for things you have checked: each one reduces what the scan reports.
 >
-> Your `config.json` only needs the keys you want to change. Anything you leave out falls back to the built-in defaults, and without a `config.json` the tool runs entirely on defaults.
+> Your `config.json` only needs the keys you want to change. Anything you leave out falls back to the built-in defaults, and without a `config.json` the tool runs entirely on defaults. The detection-rule lists (`SuspiciousParentChild`, `SuspiciousTempExtensions`, `BackdoorPorts`) add your entries to the built-in rules; use `RemoveDefaults` to drop a built-in rule. Every other list you set, including the trust lists, replaces the built-in list.
 
 ### Suppressing false positives
 
@@ -369,6 +369,7 @@ Suppressed findings are dropped before they're printed or stored. The count stil
 | `TrustedAppDirs` | `string[]` | App directory names to skip during scanning (empty by default; for example `"Discord"`, `"Slack"`) |
 | `Suppressions` | `object[]` | Findings to silence permanently. Each entry sets `rule` (rule ID) and optionally `key`, and/or `pattern` (title); wildcards allowed; optional `reason` |
 | `BackdoorPorts` | `int[]` | Ports that trigger CRITICAL instead of WARNING on listeners |
+| `RemoveDefaults` | `object` | Built-in detection rules to drop, per list: `{ "SuspiciousTempExtensions": [".ps1"], "SuspiciousParentChild": [{ "Parent": "excel.exe", "Child": "cmd.exe" }] }` |
 | `KnownDNSServers` | `string[]` | DNS servers considered legitimate (Google, Cloudflare, etc.) |
 | `AbuseIPDBMaxChecks` | `int` | Max IPs to check against AbuseIPDB per scan (default: 30) |
 | `MaxVTLookups` | `int` | Max file hashes to check against VirusTotal per scan (default: 4) |

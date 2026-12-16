@@ -277,6 +277,15 @@ try {
     $oldUserCfg = [PSCustomObject]@{ TrustedIPs = @("10.9.9.9"); AccountMaxAgeDays = 14 }
     $mergedCfg = Merge-Config -Defaults $defaultCfg -UserConfig $oldUserCfg
     Assert-True ($mergedCfg.AccountMaxAgeDays -eq 14 -and @($mergedCfg.TrustedIPs).Count -eq 1 -and @($mergedCfg.BackdoorPorts).Count -gt 0 -and $mergedCfg.MaxVTLookups -eq $defaultCfg.MaxVTLookups) "Older config files get defaults for keys they lack"
+    $ruleCfg = '{ "SuspiciousParentChild": [{ "Parent": "teams.exe", "Child": "cmd.exe" }], "SuspiciousTempExtensions": [".jar", ".EXE"], "RemoveDefaults": { "SuspiciousTempExtensions": [".ps1"], "BackdoorPorts": [4444] }, "TrustedPorts": [1] }' | ConvertFrom-Json
+    $ruleMerged = Merge-Config -Defaults $defaultCfg -UserConfig $ruleCfg
+    $chainIds = @($ruleMerged.SuspiciousParentChild | ForEach-Object { Get-ConfigItemId $_ })
+    $mergeOk = (@($ruleMerged.SuspiciousParentChild).Count -eq @($defaultCfg.SuspiciousParentChild).Count + 1 -and $chainIds -contains "teams.exe|cmd.exe" -and
+                @($ruleMerged.SuspiciousTempExtensions) -contains ".jar" -and @($ruleMerged.SuspiciousTempExtensions) -notcontains ".ps1" -and
+                @($ruleMerged.SuspiciousTempExtensions | Where-Object { $_ -eq ".exe" }).Count -eq 1 -and
+                @($ruleMerged.BackdoorPorts) -notcontains 4444 -and @($ruleMerged.BackdoorPorts).Count -eq @($defaultCfg.BackdoorPorts).Count - 1 -and
+                @($ruleMerged.TrustedPorts).Count -eq 1)
+    Assert-True $mergeOk "Detection-rule lists extend the built-ins, RemoveDefaults drops built-ins, trust lists are replaced" "chains=$(@($ruleMerged.SuspiciousParentChild).Count) ext=$(@($ruleMerged.SuspiciousTempExtensions) -join ',') ports=$(@($ruleMerged.BackdoorPorts) -join ',')"
     $fallbackLines = @(Get-ChildItem "$repoRoot\modules" -Filter "Check-*.ps1" | Select-String -Pattern 'if \(\$script:Config\.\w+\) \{[^}]*\} else \{')
     Assert-True ($fallbackLines.Count -eq 0) "No module contains literal fallback values for config keys" (($fallbackLines | ForEach-Object { "$($_.Filename):$($_.LineNumber)" }) -join ", ")
 
