@@ -237,6 +237,25 @@ function Get-LongPath {
     }
 }
 
+function Get-UserFolder {
+    <#
+        The user's Desktop, Documents or Downloads folder: the Known Folder location (which follows OneDrive and
+        Group Policy redirection) plus the profile default, existing folders only, each once.
+    #>
+    param([ValidateSet("Desktop", "Documents", "Downloads")][string]$Name)
+    $paths = @("$env:USERPROFILE\$Name")
+    switch ($Name) {
+        "Desktop"   { $paths += [Environment]::GetFolderPath("Desktop") }
+        "Documents" { $paths += [Environment]::GetFolderPath("MyDocuments") }
+        "Downloads" {
+            $guid = "{374DE290-123F-4565-9164-39C4925E467B}"
+            $shellFolders = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders" -ErrorAction SilentlyContinue
+            if ($shellFolders -and $shellFolders.$guid) { $paths += [Environment]::ExpandEnvironmentVariables($shellFolders.$guid) }
+        }
+    }
+    Get-UniqueDirectory $paths
+}
+
 function Get-UniqueDirectory {
     <# Existing directories from the list, each once (compared by long path, case-insensitively). #>
     param([string[]]$Paths)
@@ -244,6 +263,7 @@ function Get-UniqueDirectory {
     foreach ($p in $Paths) {
         if (-not $p -or -not (Test-Path -LiteralPath $p -PathType Container)) { continue }
         $long = (Get-LongPath $p).TrimEnd('\')
+        if ($long -match '^[A-Za-z]:$') { $long += '\' }   # keep "D:\" (bare "D:" means the current folder on D:)
         $id = $long.ToLowerInvariant()
         if (-not $seen.ContainsKey($id)) {
             $seen[$id] = $true

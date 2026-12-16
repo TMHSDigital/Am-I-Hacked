@@ -105,9 +105,18 @@ try {
     $udShort = try { (New-Object -ComObject Scripting.FileSystemObject).GetFolder($udDir).ShortPath } catch { $udDir }
     $udList = @(Get-UniqueDirectory @($udDir, $udDir.ToUpperInvariant(), "$udDir\", $udShort, (Join-Path $testTempDir "missing")))
     Assert-True ($udList.Count -eq 1 -and $udList[0] -eq $udDir) "Get-UniqueDirectory returns one long path for long, upper-case, trailing-slash and 8.3 spellings" "$($udList -join ' | ') (short: $udShort)"
+    $rootList = @(Get-UniqueDirectory @("$env:SystemDrive\"))
+    Assert-True ($rootList.Count -eq 1 -and $rootList[0] -eq "$env:SystemDrive\") "Get-UniqueDirectory keeps a drive root as X:\ (not the drive-relative X:)" ($rootList -join " | ")
     $tempPair = @(Get-UniqueDirectory @($env:TEMP, "$env:LOCALAPPDATA\Temp"))
     $sameTemp = ((Get-LongPath $env:TEMP).TrimEnd('\') -eq (Get-LongPath "$env:LOCALAPPDATA\Temp").TrimEnd('\'))
     Assert-True ((-not $sameTemp) -or $tempPair.Count -eq 1) "TEMP and LOCALAPPDATA\Temp are scanned once when they are the same folder" ($tempPair -join " | ")
+
+    Write-TestHeader "Known User Folders"
+    $knownDesktop = [Environment]::GetFolderPath("Desktop")
+    $deskList = @(Get-UserFolder Desktop)
+    Assert-True ((-not $knownDesktop -or -not (Test-Path $knownDesktop)) -or ($deskList -contains (Get-LongPath $knownDesktop).TrimEnd('\'))) "Get-UserFolder Desktop includes the Known Folder (OneDrive-redirected) location" (($deskList -join " | "))
+    $profileDocs = "$env:USERPROFILE\Documents"
+    Assert-True ((-not (Test-Path $profileDocs)) -or (@(Get-UserFolder Documents) -contains (Get-LongPath $profileDocs).TrimEnd('\'))) "Get-UserFolder Documents still includes the profile default folder"
 
     Write-TestHeader "32-bit Host Relaunch"
     Assert-True ($null -eq (Get-Native64Host -Is64BitOS $true -Is64BitProcess $true) -and $null -eq (Get-Native64Host -Is64BitOS $false -Is64BitProcess $false)) "No relaunch for a 64-bit host or a 32-bit OS"

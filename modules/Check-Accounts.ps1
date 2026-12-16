@@ -241,8 +241,8 @@ function Invoke-AccountsChecks {
         Write-Status "Checking for credential dumping artifacts..."
 
         # TEMP and LOCALAPPDATA\Temp are usually the same folder: scan each folder once
-        $dumpDirs = @(Get-UniqueDirectory @($env:TEMP, "$env:LOCALAPPDATA\Temp", "$env:SystemRoot\Temp", "$env:USERPROFILE\Desktop", "$env:USERPROFILE\Documents"))
-        $artifactDirs = @(Get-UniqueDirectory @($env:TEMP, "$env:LOCALAPPDATA\Temp", "$env:USERPROFILE\Desktop"))
+        $dumpDirs = @(Get-UniqueDirectory (@($env:TEMP, "$env:LOCALAPPDATA\Temp", "$env:SystemRoot\Temp") + @(Get-UserFolder Desktop) + @(Get-UserFolder Documents)))
+        $artifactDirs = @(Get-UniqueDirectory (@($env:TEMP, "$env:LOCALAPPDATA\Temp") + @(Get-UserFolder Desktop)))
 
         foreach ($dumpDir in $dumpDirs) {
             $dumps = Get-ChildItem -LiteralPath $dumpDir -Filter "*.dmp" -File -Force -ErrorAction SilentlyContinue

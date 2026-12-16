@@ -252,12 +252,8 @@ function Test-AlternateDataStream {
 
     Write-Status "Checking for Alternate Data Streams (ADS)..."
 
-    $adsScanDirs = @(
-        "$env:USERPROFILE\Desktop",
-        "$env:USERPROFILE\Downloads",
-        "$env:USERPROFILE\Documents",
-        $env:TEMP
-    ) | Where-Object { $_ -and (Test-Path $_) }
+    # Known Folder locations, so OneDrive-redirected Desktop/Documents are scanned too
+    $adsScanDirs = @(Get-UniqueDirectory (@(Get-UserFolder Desktop) + @(Get-UserFolder Downloads) + @(Get-UserFolder Documents) + @($env:TEMP)))
 
     $adsCount = 0
     foreach ($dir in $adsScanDirs) {

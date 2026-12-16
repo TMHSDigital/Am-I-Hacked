@@ -153,9 +153,8 @@ function Invoke-ProcessesChecks {
             "$env:LOCALAPPDATA\Temp",
             "$env:APPDATA\Local\Temp",
             "$env:USERPROFILE\AppData\Local\Temp",
-            "$env:SystemRoot\Temp",
-            "$env:USERPROFILE\Downloads"
-        ) | Where-Object { $_ } | Sort-Object -Unique
+            "$env:SystemRoot\Temp"
+        ) + @(Get-UserFolder Downloads) | Where-Object { $_ } | Sort-Object -Unique
 
         foreach ($proc in $processes) {
             if (-not $proc.ExecutablePath) { continue }
