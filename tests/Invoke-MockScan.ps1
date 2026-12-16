@@ -86,6 +86,8 @@ try {
 
     . "$repoRoot\lib\Helpers.ps1"
     . "$repoRoot\lib\ReportGenerator.ps1"
+    # TEMP can be an 8.3 path (GitHub runners use C:\Users\RUNNER~1); findings report long paths, so tests use the long form
+    $testTempDir = (Get-LongPath $testTempDir).TrimEnd('\')
 
     Write-TestHeader "Scan Verdict"
     Assert-True ((Get-ScanVerdict -Critical 0 -Warning 0).Verdict -eq "CLEAN" -and (Get-ScanVerdict -Critical 0 -Warning 0).ExitCode -eq 0) "No findings and no check errors is CLEAN (exit 0)"
