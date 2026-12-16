@@ -214,6 +214,53 @@ try {
     Assert-True ($fp.Count -eq 0) "Prompt-tool init lines and plain words are not flagged in profiles" ($fp -join " | ")
     Assert-True ($fn.Count -eq 0) "Download, decode, hidden-window and bypass code in profiles is still flagged" ($fn -join " | ")
 
+    Write-TestHeader "Processes Detections"
+    . "$repoRoot\modules\Check-Processes.ps1"
+    $savedProcCfg = $script:Config
+    $script:Config = Get-DefaultConfig
+    $script:Config.ServiceWhitelist = @("allowedsvc")
+    $pt = (Get-Date).AddHours(-1)
+    $tempExe = Join-Path $env:TEMP "dropper.exe"
+    $script:MockProcs = @(
+        [PSCustomObject]@{ ProcessId = 10; ParentProcessId = 1; Name = "WINWORD.EXE"; ExecutablePath = "C:\Office\WINWORD.EXE"; CommandLine = "winword"; CreationDate = $pt }
+        [PSCustomObject]@{ ProcessId = 11; ParentProcessId = 10; Name = "PowerShell.exe"; ExecutablePath = "C:\PS\powershell.exe"; CommandLine = "powershell"; CreationDate = $pt.AddMinutes(1) }
+        [PSCustomObject]@{ ProcessId = 12; ParentProcessId = 1; Name = "explorer.exe"; ExecutablePath = "C:\Win\explorer.exe"; CommandLine = "explorer"; CreationDate = $pt }
+        [PSCustomObject]@{ ProcessId = 13; ParentProcessId = 12; Name = "powershell.exe"; ExecutablePath = "C:\PS\powershell.exe"; CommandLine = "powershell"; CreationDate = $pt.AddMinutes(1) }
+        [PSCustomObject]@{ ProcessId = 20; ParentProcessId = 1; Name = "mimikatz.exe"; ExecutablePath = "C:\Tools\mimikatz.exe"; CommandLine = "m"; CreationDate = $pt }
+        [PSCustomObject]@{ ProcessId = 21; ParentProcessId = 1; Name = "mimikatz2.exe"; ExecutablePath = "C:\Tools\mimikatz2.exe"; CommandLine = "m"; CreationDate = $pt }
+        [PSCustomObject]@{ ProcessId = 30; ParentProcessId = 1; Name = "fakesvc.exe"; ExecutablePath = "C:\X\fakems.exe"; CommandLine = "f"; CreationDate = $pt }
+        [PSCustomObject]@{ ProcessId = 31; ParentProcessId = 1; Name = "fakesvc.exe"; ExecutablePath = "C:\X\fakems.exe"; CommandLine = "f"; CreationDate = $pt }
+        [PSCustomObject]@{ ProcessId = 32; ParentProcessId = 1; Name = "vendor.exe"; ExecutablePath = "C:\X\vendor.exe"; CommandLine = "v"; CreationDate = $pt }
+        [PSCustomObject]@{ ProcessId = 33; ParentProcessId = 1; Name = "noinfo.exe"; ExecutablePath = "C:\X\noinfo.exe"; CommandLine = "n"; CreationDate = $pt }
+        [PSCustomObject]@{ ProcessId = 40; ParentProcessId = 1; Name = "dropper.exe"; ExecutablePath = $tempExe; CommandLine = "d"; CreationDate = $pt }
+    )
+    $script:MockSvcs = @(
+        [PSCustomObject]@{ Name = "usersvc"; DisplayName = "User Svc"; PathName = "C:\Users\bob\AppData\x.exe"; StartName = "LocalSystem" }
+        [PSCustomObject]@{ Name = "allowedsvc"; DisplayName = "Allowed"; PathName = "C:\Users\bob\AppData\y.exe"; StartName = "LocalSystem" }
+        [PSCustomObject]@{ Name = "goodsvc"; DisplayName = "Good"; PathName = "C:\Windows\System32\svchost.exe -k x"; StartName = "LocalSystem" }
+    )
+    $script:MockSigs = @{ "C:\X\fakems.exe" = "NotSigned"; "C:\X\vendor.exe" = "NotSigned"; "C:\X\noinfo.exe" = "NotSigned"; $tempExe = "NotSigned" }
+    $script:MockVer = @{ "C:\X\fakems.exe" = [PSCustomObject]@{ CompanyName = "Microsoft Corporation"; OriginalFilename = "x.exe" }; "C:\X\vendor.exe" = [PSCustomObject]@{ CompanyName = "Contoso"; OriginalFilename = "vendor.exe" } }
+    function Get-CimInstance { [CmdletBinding()] param([Parameter(Position = 0)][string]$ClassName) if ($ClassName -eq "Win32_Process") { $script:MockProcs } elseif ($ClassName -eq "Win32_Service") { $script:MockSvcs } }
+    function Get-FileSignature { param([string]$FilePath) [PSCustomObject]@{ Status = $(if ($script:MockSigs.ContainsKey($FilePath)) { $script:MockSigs[$FilePath] } else { "Valid" }); SignerCertificate = $null } }
+    function Get-FileVersionInfo { param([string]$FilePath) $script:MockVer[$FilePath] }
+    $script:Findings = [System.Collections.ArrayList]::new()
+    try { Invoke-ProcessesChecks *> $null } finally { Remove-Item Function:\Get-CimInstance, Function:\Get-FileSignature, Function:\Get-FileVersionInfo }
+    $pf = { param($r) @($script:Findings | Where-Object { $_.RuleId -eq $r }) }
+    $chains = @(& $pf "AIH-PROC-SUSPICIOUS-CHAIN")
+    Assert-True ($chains.Count -eq 1 -and $chains[0].Severity -eq "CRITICAL" -and $chains[0].Key -eq "WINWORD.EXE|PowerShell.exe") "winword -> powershell is one CRITICAL chain (case-insensitive); explorer -> powershell is not" (($chains | ForEach-Object Key) -join ", ")
+    $tools = @(& $pf "AIH-PROC-ATTACK-TOOL")
+    Assert-True ($tools.Count -eq 1 -and $tools[0].Key -eq "mimikatz.exe") "mimikatz.exe is an attack tool; mimikatz2.exe is not" (($tools | ForEach-Object Key) -join ", ")
+    $unsigned = @(& $pf "AIH-PROC-UNSIGNED")
+    $sevOf = { param($k) @($unsigned | Where-Object { $_.Key -eq $k } | ForEach-Object Severity) -join "," }
+    Assert-True ((& $sevOf "C:\X\fakems.exe") -eq "CRITICAL" -and @($unsigned | Where-Object { $_.Key -eq "C:\X\fakems.exe" -and $_.Description -match "possible impersonation" }).Count -eq 1) "An unsigned process claiming a trusted company is one CRITICAL finding (duplicates merged) marked as possible impersonation"
+    Assert-True ((& $sevOf "C:\X\vendor.exe") -eq "WARNING" -and (& $sevOf "C:\X\noinfo.exe") -eq "CRITICAL") "Unsigned with untrusted version info is WARNING; unsigned with no version info is CRITICAL"
+    $tempHits = @(& $pf "AIH-PROC-RUNNING-FROM-TEMP")
+    Assert-True ($tempHits.Count -eq 1 -and $tempHits[0].Severity -eq "CRITICAL") "An unsigned, untrusted process running from TEMP is CRITICAL"
+    $svcHits = @(& $pf "AIH-PROC-SERVICE-USER-DIR")
+    Assert-True ($svcHits.Count -eq 1 -and $svcHits[0].Key -eq "usersvc") "A service binary in a user folder is CRITICAL unless the service is whitelisted" (($svcHits | ForEach-Object Key) -join ", ")
+    $script:Config = $savedProcCfg
+
     Write-TestHeader "Parent Process And PID Reuse"
     . "$repoRoot\modules\Check-Processes.ps1"
     $t0 = Get-Date
