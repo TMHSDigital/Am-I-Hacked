@@ -104,7 +104,8 @@ try {
     New-Item -ItemType Directory -Path $udDir -Force | Out-Null
     $udShort = try { (New-Object -ComObject Scripting.FileSystemObject).GetFolder($udDir).ShortPath } catch { $udDir }
     $udList = @(Get-UniqueDirectory @($udDir, $udDir.ToUpperInvariant(), "$udDir\", $udShort, (Join-Path $testTempDir "missing")))
-    Assert-True ($udList.Count -eq 1 -and $udList[0] -eq $udDir) "Get-UniqueDirectory returns one long path for long, upper-case, trailing-slash and 8.3 spellings" "$($udList -join ' | ') (short: $udShort)"
+    # The test folder itself may sit under an 8.3 TEMP (CI runners use C:\Users\RUNNER~1), so compare with its long form
+    Assert-True ($udList.Count -eq 1 -and $udList[0] -eq (Get-LongPath $udDir).TrimEnd('\') -and $udList[0] -notmatch '~\d') "Get-UniqueDirectory returns one long path for long, upper-case, trailing-slash and 8.3 spellings" "$($udList -join ' | ') (short: $udShort)"
     $rootList = @(Get-UniqueDirectory @("$env:SystemDrive\"))
     Assert-True ($rootList.Count -eq 1 -and $rootList[0] -eq "$env:SystemDrive\") "Get-UniqueDirectory keeps a drive root as X:\ (not the drive-relative X:)" ($rootList -join " | ")
     $tempPair = @(Get-UniqueDirectory @($env:TEMP, "$env:LOCALAPPDATA\Temp"))
