@@ -324,7 +324,7 @@ try {
             Write-Host "  [" -NoNewline -ForegroundColor DarkGray
             Write-Host "X" -NoNewline -ForegroundColor Red
             Write-Host "] " -NoNewline -ForegroundColor DarkGray
-            Write-Host (Invoke-Redact "ERROR in $($mod.Name): $_") -ForegroundColor Red
+            Write-Host (ConvertTo-ConsoleText (Invoke-Redact "ERROR in $($mod.Name): $_")) -ForegroundColor Red
             [void]$script:CheckErrors.Add([PSCustomObject]@{ Module = $mod.Name; Check = "module"; Reason = (Invoke-Redact "$_") })
             Add-Finding -Severity "INFO" -Category (Get-ModuleCategory $mod.Name) -RuleId "AIH-GEN-MODULE-ERROR" -Key "$($mod.Name)" -Title "Module Error" `
                 -Description "The $($mod.Description) module encountered an error: $_" `
@@ -523,7 +523,7 @@ if ($critCount -gt 0) {
 if ($checkErrorCount -gt 0) {
     Write-Host "  !! Scan incomplete: $checkErrorCount check(s) could not run, so this result is not a clean bill of health:" -ForegroundColor Yellow
     foreach ($ce in $script:CheckErrors) {
-        Write-Host "     - $($ce.Check) ($($ce.Module)): $($ce.Reason)" -ForegroundColor Yellow
+        Write-Host (ConvertTo-ConsoleText "     - $($ce.Check) ($($ce.Module)): $($ce.Reason)") -ForegroundColor Yellow
     }
 } elseif ($verdict -eq "CLEAN" -and $suppressedCrit -eq 0) {
     Write-Host "  [+] No threats detected. System appears clean." -ForegroundColor Green

@@ -168,6 +168,12 @@ function Write-Banner {
     Write-Host ""
 }
 
+function ConvertTo-ConsoleText {
+    <# Text for the console with control characters (escape sequences, bell, CSI) shown as \uXXXX, so names read from the system cannot drive the terminal. #>
+    param([AllowNull()][object]$Text)
+    return [regex]::Replace("$Text", '[\x00-\x08\x0B-\x1F\x7F\x80-\x9F]', { param($m) '\u{0:X4}' -f [int][char]$m.Value })
+}
+
 function Write-Status {
     param(
         [string]$Message,
@@ -176,7 +182,7 @@ function Write-Status {
     Write-Host "  [" -NoNewline -ForegroundColor DarkGray
     Write-Host "*" -NoNewline -ForegroundColor Cyan
     Write-Host "] " -NoNewline -ForegroundColor DarkGray
-    Write-Host (Invoke-Redact $Message) -ForegroundColor $Color
+    Write-Host (ConvertTo-ConsoleText (Invoke-Redact $Message)) -ForegroundColor $Color
 }
 
 function Write-Section {
@@ -691,7 +697,7 @@ function Add-Finding {
             Write-Host "] " -NoNewline -ForegroundColor DarkGray
             Write-Host "CRITICAL" -NoNewline -ForegroundColor Red
             Write-Host " │ " -NoNewline -ForegroundColor DarkGray
-            Write-Host $Title -ForegroundColor White
+            Write-Host (ConvertTo-ConsoleText $Title) -ForegroundColor White
         }
         "WARNING" {
             Write-Host "  [" -NoNewline -ForegroundColor DarkGray
@@ -699,7 +705,7 @@ function Add-Finding {
             Write-Host "] " -NoNewline -ForegroundColor DarkGray
             Write-Host "WARNING " -NoNewline -ForegroundColor Yellow
             Write-Host " │ " -NoNewline -ForegroundColor DarkGray
-            Write-Host $Title -ForegroundColor Gray
+            Write-Host (ConvertTo-ConsoleText $Title) -ForegroundColor Gray
         }
         "INFO" {
             Write-Host "  [" -NoNewline -ForegroundColor DarkGray
@@ -707,7 +713,7 @@ function Add-Finding {
             Write-Host "] " -NoNewline -ForegroundColor DarkGray
             Write-Host "INFO    " -NoNewline -ForegroundColor DarkCyan
             Write-Host " │ " -NoNewline -ForegroundColor DarkGray
-            Write-Host $Title -ForegroundColor DarkGray
+            Write-Host (ConvertTo-ConsoleText $Title) -ForegroundColor DarkGray
         }
     }
 }

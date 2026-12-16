@@ -367,6 +367,11 @@ try {
     $remLines = @(Get-ChildItem "$repoRoot\modules", "$repoRoot\lib" -Filter "*.ps1" | Select-String -Pattern '-Remediation "[^"]*''\$\(' | ForEach-Object { "$($_.Filename):$($_.LineNumber)" })
     Assert-True ($remLines.Count -eq 0) "Remediation commands build quoted values with ConvertTo-PSLiteral" ($remLines -join ", ")
 
+    Write-TestHeader "Console Text"
+    $ctl = "name" + [char]27 + "]0;x" + [char]7 + [char]0x9B + "2K"
+    $consoleOut = (@(Write-Status "Value $ctl" 6>&1) | ForEach-Object { "$($_.MessageData)" }) -join ""
+    Assert-True ((ConvertTo-ConsoleText $ctl) -eq "name\u001B]0;x\u0007\u009B2K" -and $consoleOut -notmatch "[\x00-\x08\x0B-\x1F\x7F\x80-\x9F]") "Console output shows control characters as \uXXXX instead of sending them to the terminal" $consoleOut
+
     Write-TestHeader "Report Escaping And Copy Commands"
     $escFindings = [System.Collections.ArrayList]::new()
     $escFindings.Add([PSCustomObject]@{ Severity = "WARNING"; Category = "Unit"; Title = "e1"; Description = "a <script>x</script> b"; Remediation = "If unexpected, disable it: Disable-ScheduledTask -TaskName 'T' -TaskPath '\'"; Details = @{ P = '</pre><script>1</script>' }; MITRE = @("T1059.001") }) | Out-Null
