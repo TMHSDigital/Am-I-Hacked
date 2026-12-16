@@ -443,8 +443,9 @@ if ($script:NonInteractive) {
         reportPath = Invoke-Redact $reportFile
         version    = $script:Version
     }
-    Write-Host "---AMIHACKED-SUMMARY-JSON---"
-    Write-Host ($summary | ConvertTo-Json -Compress)
+    # Success stream, so both `$out = .\AmIHacked.ps1 ... 2>&1` and a child process's stdout capture it
+    Write-Output "---AMIHACKED-SUMMARY-JSON---"
+    Write-Output ($summary | ConvertTo-Json -Compress)
 
     if ($critCount -gt 0) { exit 2 }
     elseif ($warnCount -gt 0) { exit 1 }

@@ -768,6 +768,16 @@ try {
             $script:TestsFailed++
         }
 
+        Write-TestHeader "Documented CI Summary Recipe"
+        # Exactly the recipe in README.md / CLAUDE.md: 2>&1 capture, split on the delimiter
+        $recipeDir = Join-Path $testTempDir "reports_recipe"
+        New-Item -ItemType Directory -Path $recipeDir -Force | Out-Null
+        $output = & "$repoRoot\AmIHacked.ps1" -OutputPath $recipeDir -Offline -CIMode `
+            -SkipModules Processes,Network,Accounts,FileSystem,DefenseEvasion,Baseline 2>&1
+        $recipeSummary = $null
+        try { $recipeSummary = (($output -join "`n") -split "---AMIHACKED-SUMMARY-JSON---")[-1].Trim() | ConvertFrom-Json } catch {}
+        Assert-True ($null -ne $recipeSummary -and $recipeSummary.verdict -and $null -ne $recipeSummary.critical) "Documented 2>&1 recipe captures and parses the CI summary"
+
         Write-TestHeader "NonInteractive Host"
         $hostExe = (Get-Process -Id $PID).Path
         $niOutputDir = Join-Path $testTempDir "reports_noni"
