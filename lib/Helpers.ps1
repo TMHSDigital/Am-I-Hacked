@@ -132,9 +132,9 @@ function Write-Section {
     $progress = ""
     $barColor = "DarkGray"
     if ($script:ModuleTotal -gt 0) {
-        $pct = [math]::Round(($script:ModuleIndex / $script:ModuleTotal) * 100)
+        $pct = [math]::Min(100, [math]::Round(($script:ModuleIndex / $script:ModuleTotal) * 100))
         $barLen = 20
-        $filled = [math]::Round($barLen * $script:ModuleIndex / $script:ModuleTotal)
+        $filled = [math]::Max(0, [math]::Min($barLen, [math]::Round($barLen * $script:ModuleIndex / $script:ModuleTotal)))
         $empty = $barLen - $filled
         $bar = ("█" * $filled) + ("░" * $empty)
 

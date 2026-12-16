@@ -99,6 +99,17 @@ try {
     $incompleteHtml = Get-Content $incompleteReport -Raw
     Assert-True ($incompleteHtml -match 'data-verdict="INCOMPLETE"' -and $incompleteHtml -notmatch 'appears clean' -and $incompleteHtml -match 'Unit inventory' -and $incompleteHtml -notmatch '<b>boom') "Report with a failed check shows INCOMPLETE and lists the check (escaped)"
 
+    Write-TestHeader "Progress Bar Bounds"
+    $savedTotal = $script:ModuleTotal; $savedIndex = $script:ModuleIndex
+    $script:ModuleTotal = 2; $script:ModuleIndex = 0
+    $progressError = $null
+    try {
+        foreach ($n in 1..4) { Write-Section "Unit section $n" 6>$null }
+        Write-SectionEnd 6>$null
+    } catch { $progressError = $_ }
+    $script:ModuleTotal = $savedTotal; $script:ModuleIndex = $savedIndex
+    Assert-True ($null -eq $progressError) "More sections than the module total do not throw" "$progressError"
+
     Write-TestHeader "Report Verdict With One Critical"
     $unitFindings = [System.Collections.ArrayList]::new()
     $unitFindings.Add([PSCustomObject]@{ Severity = "CRITICAL"; Category = "Unit"; Title = "Unit critical"; Description = "d"; Remediation = "r"; Details = $null; MITRE = @("T1059") }) | Out-Null

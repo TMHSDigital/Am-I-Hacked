@@ -217,11 +217,17 @@ if ($script:RedactMode) {
 
 $defaultBaselinePath = Join-Path (Join-Path $PSScriptRoot "reports") "baseline_latest.json"
 
+# Progress: one section per runnable module, one for the report, and one for the baseline comparison when it runs
+$script:ModuleTotal = @($discoveredModules | Where-Object { $SkipModules -notcontains $_.Name }).Count + 1
+$script:ModuleIndex = 0
+
 if ('Baseline' -notin $SkipModules) {
     if ($BaselinePath -and (Test-Path $BaselinePath)) {
+        $script:ModuleTotal++
         Write-Section "Baseline Comparison"
         Compare-Baseline -BaselinePath $BaselinePath -ExpectedHash $BaselineHash
     } elseif (-not $BaselinePath -and (Test-Path $defaultBaselinePath)) {
+        $script:ModuleTotal++
         Write-Section "Baseline Comparison"
         Compare-Baseline -BaselinePath $defaultBaselinePath -ExpectedHash $BaselineHash
     } elseif ($BaselinePath) {
@@ -251,8 +257,6 @@ if (-not $script:SignatureCheckAvailable) {
 # ── Run Modules ──────────────────────────────────────────────────────────────
 
 $runnableModules = @($discoveredModules | Where-Object { $SkipModules -notcontains $_.Name })
-$script:ModuleTotal = $runnableModules.Count + 1
-$script:ModuleIndex = 0
 
 $moduleNames = ($runnableModules | ForEach-Object { $_.Name }) -join ", "
 Write-Status "Scanning $($runnableModules.Count) modules: $moduleNames"
