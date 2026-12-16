@@ -279,6 +279,7 @@ foreach ($mod in $discoveredModules) {
         Write-Host "X" -NoNewline -ForegroundColor Red
         Write-Host "] " -NoNewline -ForegroundColor DarkGray
         Write-Host (Invoke-Redact "ERROR in $($mod.Name): $_") -ForegroundColor Red
+        [void]$script:CheckErrors.Add([PSCustomObject]@{ Module = $mod.Name; Check = "module"; Reason = (Invoke-Redact "$_") })
         Add-Finding -Severity "INFO" -Category $mod.Name -RuleId "AIH-GEN-MODULE-ERROR" -Key "$($mod.Name)" -Title "Module Error" `
             -Description "The $($mod.Description) module encountered an error: $_" `
             -Remediation "Check that all dependencies are available and you have appropriate permissions."
@@ -306,7 +307,8 @@ Generate-HtmlReport -Findings $script:Findings `
                     -OutputFile $reportFile `
                     -Duration $duration `
                     -Version $script:Version `
-                    -SuppressedCount $script:SuppressedCount
+                    -SuppressedCount $script:SuppressedCount `
+                    -CheckErrors @($script:CheckErrors)
 
 Write-SectionEnd
 
@@ -318,6 +320,7 @@ if ($ExportJson) {
         Version    = $script:Version
         SystemInfo = $script:SystemInfo
         Findings   = $script:Findings
+        CheckErrors = @($script:CheckErrors)
         Duration   = $duration.TotalSeconds
     } | ConvertTo-Json -Depth 5 | Set-Content $jsonFile -Encoding UTF8
     Write-Status "JSON export saved to: $jsonFile" -Color Green
@@ -344,17 +347,13 @@ $warnCount = $sevCounts.Warning
 $infoCount = $sevCounts.Info
 $totalCount = $sevCounts.Total
 
-$verdict = "CLEAN"
-$verdictColor = "Green"
-if ($critCount -gt 0) {
-    $verdict = "COMPROMISED"
-    $verdictColor = "Red"
-} elseif ($warnCount -gt 3) {
-    $verdict = "SUSPICIOUS"
-    $verdictColor = "Yellow"
-} elseif ($warnCount -gt 0) {
-    $verdict = "CAUTION"
-    $verdictColor = "Yellow"
+$checkErrorCount = $script:CheckErrors.Count
+$scanVerdict = Get-ScanVerdict -Critical $critCount -Warning $warnCount -CheckErrorCount $checkErrorCount
+$verdict = $scanVerdict.Verdict
+$verdictColor = switch ($verdict) {
+    "COMPROMISED" { "Red" }
+    "CLEAN"       { "Green" }
+    default       { "Yellow" }
 }
 
 $durationStr = "$([math]::Round($duration.TotalSeconds, 1))s"
@@ -421,7 +420,13 @@ Write-Host ""
 
 if ($critCount -gt 0) {
     Write-Host "  !! CRITICAL findings detected. Review the report immediately." -ForegroundColor Red
-} elseif ($warnCount -eq 0 -and $critCount -eq 0) {
+}
+if ($checkErrorCount -gt 0) {
+    Write-Host "  !! Scan incomplete: $checkErrorCount check(s) could not run, so this result is not a clean bill of health:" -ForegroundColor Yellow
+    foreach ($ce in $script:CheckErrors) {
+        Write-Host "     - $($ce.Check) ($($ce.Module)): $($ce.Reason)" -ForegroundColor Yellow
+    }
+} elseif ($verdict -eq "CLEAN") {
     Write-Host "  [+] No threats detected. System appears clean." -ForegroundColor Green
 }
 
@@ -439,6 +444,8 @@ if ($script:NonInteractive) {
         info       = $infoCount
         suppressed = $script:SuppressedCount
         total      = $totalCount
+        incomplete = ($checkErrorCount -gt 0)
+        checkErrors = @($script:CheckErrors | ForEach-Object { "$($_.Module)/$($_.Check)" })
         duration   = [math]::Round($duration.TotalSeconds, 1)
         reportPath = Invoke-Redact $reportFile
         version    = $script:Version
@@ -447,9 +454,7 @@ if ($script:NonInteractive) {
     Write-Output "---AMIHACKED-SUMMARY-JSON---"
     Write-Output ($summary | ConvertTo-Json -Compress)
 
-    if ($critCount -gt 0) { exit 2 }
-    elseif ($warnCount -gt 0) { exit 1 }
-    else { exit 0 }
+    exit $scanVerdict.ExitCode
 }
 
 try {

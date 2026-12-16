@@ -48,7 +48,7 @@ function Invoke-DefenseEvasionChecks {
             }
         }
     } catch {
-        Write-Status "Could not check event log clearing (requires admin)." -Color Yellow
+        Add-CheckError -Module "DefenseEvasion" -Check "Event log clearing" -Reason "$_ (requires admin)"
     }
 
     # ── 2. AMSI Tampering ────────────────────────────────────────────────
@@ -221,7 +221,7 @@ function Invoke-DefenseEvasionChecks {
             }
         }
     } catch {
-        Write-Status "Could not check Defender status (may need admin)." -Color Yellow
+        Add-CheckError -Module "DefenseEvasion" -Check "Defender status" -Reason "$_ (may need admin)"
     }
 
     # ── 4. ETW Tampering Indicators ──────────────────────────────────────
@@ -399,7 +399,7 @@ function Invoke-DefenseEvasionChecks {
             }
         }
     } catch {
-        Write-Status "Could not check root certificate store: $_" -Color Yellow
+        Add-CheckError -Module "DefenseEvasion" -Check "Root certificate store" -Reason "$_"
     }
 
 }

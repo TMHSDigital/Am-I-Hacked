@@ -87,6 +87,18 @@ try {
     . "$repoRoot\lib\Helpers.ps1"
     . "$repoRoot\lib\ReportGenerator.ps1"
 
+    Write-TestHeader "Scan Verdict"
+    Assert-True ((Get-ScanVerdict -Critical 0 -Warning 0).Verdict -eq "CLEAN" -and (Get-ScanVerdict -Critical 0 -Warning 0).ExitCode -eq 0) "No findings and no check errors is CLEAN (exit 0)"
+    Assert-True ((Get-ScanVerdict -Critical 0 -Warning 1).Verdict -eq "CAUTION" -and (Get-ScanVerdict -Critical 0 -Warning 4).Verdict -eq "SUSPICIOUS") "1 warning is CAUTION, 4 warnings are SUSPICIOUS"
+    Assert-True ((Get-ScanVerdict -Critical 0 -Warning 0 -CheckErrorCount 1).Verdict -eq "INCOMPLETE" -and (Get-ScanVerdict -Critical 0 -Warning 5 -CheckErrorCount 1).ExitCode -eq 3) "A check that could not run makes the scan INCOMPLETE (exit 3), never CLEAN"
+    Assert-True ((Get-ScanVerdict -Critical 1 -Warning 0 -CheckErrorCount 2).ExitCode -eq 2) "CRITICAL findings still win over check errors (exit 2)"
+    $incompleteReport = Join-Path $testTempDir "unit_incomplete.html"
+    Generate-HtmlReport -Findings ([System.Collections.ArrayList]::new()) -SystemInfo @{ ComputerName = "UNIT"; UserName = "unit"; Domain = "unit"; OSVersion = "unit"; OSBuild = "0"; PSVersion = "5.1"; IsAdmin = $false; ScanTime = (Get-Date) } `
+        -OutputFile $incompleteReport -Duration ([timespan]::FromSeconds(1)) -Version "test" `
+        -CheckErrors @([PSCustomObject]@{ Module = "Unit"; Check = "Unit inventory"; Reason = "<b>boom</b>" }) | Out-Null
+    $incompleteHtml = Get-Content $incompleteReport -Raw
+    Assert-True ($incompleteHtml -match 'data-verdict="INCOMPLETE"' -and $incompleteHtml -notmatch 'appears clean' -and $incompleteHtml -match 'Unit inventory' -and $incompleteHtml -notmatch '<b>boom') "Report with a failed check shows INCOMPLETE and lists the check (escaped)"
+
     Write-TestHeader "Report Verdict With One Critical"
     $unitFindings = [System.Collections.ArrayList]::new()
     $unitFindings.Add([PSCustomObject]@{ Severity = "CRITICAL"; Category = "Unit"; Title = "Unit critical"; Description = "d"; Remediation = "r"; Details = $null; MITRE = @("T1059") }) | Out-Null
@@ -697,7 +709,7 @@ try {
             Write-TestHeader "HTML Report Counts"
             $jsonCrit = @($findings | Where-Object { $_.Severity -eq "CRITICAL" }).Count
             $jsonWarn = @($findings | Where-Object { $_.Severity -eq "WARNING" }).Count
-            $expectedVerdict = if ($jsonCrit -gt 0) { "COMPROMISED" } elseif ($jsonWarn -gt 3) { "SUSPICIOUS" } elseif ($jsonWarn -gt 0) { "CAUTION" } else { "CLEAN" }
+            $expectedVerdict = (Get-ScanVerdict -Critical $jsonCrit -Warning $jsonWarn -CheckErrorCount @($results.CheckErrors | Where-Object { $_ }).Count).Verdict
             if ($htmlContent -match 'data-verdict="(\w+)" data-critical="(\d+)" data-warning="(\d+)"' -and
                 $Matches[1] -eq $expectedVerdict -and [int]$Matches[2] -eq $jsonCrit -and [int]$Matches[3] -eq $jsonWarn) {
                 Write-Host "  [PASS] HTML verdict $expectedVerdict and counts match JSON ($jsonCrit critical, $jsonWarn warning)" -ForegroundColor Green
@@ -768,6 +780,26 @@ try {
             $script:TestsFailed++
         }
 
+        Write-TestHeader "Failed Inventory Query Is Not Clean"
+        $failDir = Join-Path $testTempDir "reports_fail"
+        New-Item -ItemType Directory -Path $failDir -Force | Out-Null
+        function Get-CimInstance {
+            [CmdletBinding()]
+            param([Parameter(Position = 0)][string]$ClassName, [string]$Namespace = "root\cimv2")
+            if ($ClassName -in @("Win32_Process", "Win32_Service")) { throw "mock WMI failure" }
+            CimCmdlets\Get-CimInstance -Namespace $Namespace -ClassName $ClassName
+        }
+        try {
+            $failOut = & "$repoRoot\AmIHacked.ps1" -OutputPath $failDir -Offline -CIMode -Modules Processes -SkipModules Baseline *>&1
+            $failExit = $LASTEXITCODE
+        } finally {
+            Remove-Item Function:\Get-CimInstance
+        }
+        $failSummary = $null
+        try { $failSummary = (($failOut -join "`n") -split "---AMIHACKED-SUMMARY-JSON---")[-1].Trim() | ConvertFrom-Json } catch {}
+        Assert-True ($failSummary.verdict -eq "INCOMPLETE" -and $failExit -eq 3 -and $failSummary.incomplete -and @($failSummary.checkErrors) -contains "Processes/Process inventory") "A failed process inventory query gives verdict INCOMPLETE and exit code 3" "verdict=$($failSummary.verdict) exit=$failExit errors=$(@($failSummary.checkErrors) -join ',')"
+        Assert-True (($failOut -join "`n") -notmatch "System appears clean") "An incomplete scan never prints 'System appears clean'"
+
         Write-TestHeader "Documented CI Summary Recipe"
         # Exactly the recipe in README.md / CLAUDE.md: 2>&1 capture, split on the delimiter
         $recipeDir = Join-Path $testTempDir "reports_recipe"
@@ -796,11 +828,11 @@ try {
         Assert-True (@($bpFindings | Where-Object { $_.Title -eq "Baseline File Not Found" }).Count -eq 1) "A -BaselinePath that does not exist is reported"
 
         Write-TestHeader "CIMode Exit Code"
-        if ($ciExit -ge 0 -and $ciExit -le 2) {
-            Write-Host "  [PASS] CIMode exit code is $ciExit (0=clean, 1=warning, 2=critical)" -ForegroundColor Green
+        if ($ciExit -ge 0 -and $ciExit -le 3) {
+            Write-Host "  [PASS] CIMode exit code is $ciExit (0=clean, 1=warning, 2=critical, 3=incomplete)" -ForegroundColor Green
             $script:TestsPassed++
         } else {
-            Write-Host "  [FAIL] CIMode exit code is $ciExit (expected 0, 1, or 2)" -ForegroundColor Red
+            Write-Host "  [FAIL] CIMode exit code is $ciExit (expected 0, 1, 2 or 3)" -ForegroundColor Red
             $script:TestsFailed++
         }
     }

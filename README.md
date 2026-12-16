@@ -138,10 +138,11 @@ flowchart LR
 
 | Verdict | Condition | CI exit code |
 |---|---|---|
-| **CLEAN** | No CRITICAL or WARNING findings | `0` |
+| **CLEAN** | No CRITICAL or WARNING findings, and every check ran | `0` |
 | **CAUTION** | 1 to 3 WARNINGs, no CRITICAL | `1` |
 | **SUSPICIOUS** | 4 or more WARNINGs, no CRITICAL | `1` |
 | **COMPROMISED** | At least one CRITICAL | `2` |
+| **INCOMPLETE** | No CRITICAL, but one or more checks could not run (listed under Scan Coverage) | `3` |
 
 The **security score** starts at 100 and subtracts 25 per CRITICAL, 5 per WARNING, and 0.5 per INFO, clamped to 0 to 100.
 
@@ -234,7 +235,7 @@ Unknown module names passed to `-Modules` or `-SkipModules` produce a warning li
 {"verdict":"CAUTION","critical":0,"warning":3,"info":12,"suppressed":0,"total":15,"duration":28.4,"reportPath":"...","version":"0.6.0"}
 ```
 
-- Exit code reflects findings: **0** = clean, **1** = warnings only, **2** = critical findings detected
+- Exit code reflects findings: **0** = clean, **1** = warnings only, **2** = critical findings detected, **3** = incomplete (a check could not run)
 
 Sessions started with `powershell.exe -NonInteractive` (or `pwsh -NonInteractive`), and sessions without an interactive desktop such as services, auto-enable CI mode behaviors.
 
@@ -474,7 +475,7 @@ No. It only reads system state; the only files it writes are its own reports and
 <details>
 <summary><strong>Can I schedule it?</strong></summary>
 
-Yes. Run it from Task Scheduler with `-CIMode -ExportJson` and check the exit code (0 clean, 1 warnings, 2 critical). Non-interactive sessions enable CI behavior automatically, so no browser window opens.
+Yes. Run it from Task Scheduler with `-CIMode -ExportJson` and check the exit code (0 clean, 1 warnings, 2 critical, 3 incomplete). Non-interactive sessions enable CI behavior automatically, so no browser window opens.
 
 </details>
 

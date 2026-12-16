@@ -26,7 +26,7 @@ function Invoke-FileSystemChecks {
         try {
             & $check
         } catch {
-            Write-Status "Error in ${check}: $_" -Color Yellow
+            Add-CheckError -Module "FileSystem" -Check $check -Reason "$_"
             Add-Finding -Severity "INFO" -Category "FileSystem" -RuleId "AIH-FS-CHECK-ERROR" -Key "$check" -Title "FileSystem Check Error: $check" `
                 -Description "The $check check stopped with an error: $_" `
                 -Remediation "The other FileSystem checks still ran. Re-run as Administrator, or report the error if it persists."
@@ -683,7 +683,7 @@ function Test-WmiPersistence {
                 }
             }
         } catch {
-            Write-Status "Could not check WMI subscriptions in ${ns}: $(Get-WmiErrorReason $_)" -Color Yellow
+            Add-CheckError -Module "FileSystem" -Check "WMI subscriptions in $ns" -Reason (Get-WmiErrorReason $_)
         }
     }
 
@@ -705,7 +705,7 @@ function Test-WmiPersistence {
             }
         }
     } catch {
-        Write-Status "Could not enumerate WMI namespaces: $(Get-WmiErrorReason $_)" -Color Yellow
+        Add-CheckError -Module "FileSystem" -Check "WMI namespaces" -Reason (Get-WmiErrorReason $_)
     }
 }
 
@@ -785,7 +785,7 @@ function Test-ScheduledTask {
             }
         }
     } catch {
-        Write-Status "Could not enumerate scheduled tasks." -Color Yellow
+        Add-CheckError -Module "FileSystem" -Check "Scheduled tasks" -Reason "$_"
     }
 }
 
@@ -851,7 +851,7 @@ function Test-GhostScheduledTask {
             Walk-TaskCache -Path $taskCachePath -TaskPathPrefix "\"
         }
     } catch {
-        Write-Status "Could not check ghost scheduled tasks (may need admin)." -Color Yellow
+        Add-CheckError -Module "FileSystem" -Check "Ghost scheduled tasks" -Reason "$_ (may need admin)"
     }
 }
 
@@ -916,7 +916,7 @@ function Test-BitsJob {
             }
         }
     } catch {
-        Write-Status "Could not check BITS jobs (may need admin)." -Color Yellow
+        Add-CheckError -Module "FileSystem" -Check "BITS jobs" -Reason "$_ (may need admin)"
     }
 }
 
@@ -983,6 +983,6 @@ function Test-DefenderExclusion {
             }
         }
     } catch {
-        Write-Status "Could not check Defender exclusions (may need admin)." -Color Yellow
+        Add-CheckError -Module "FileSystem" -Check "Defender exclusions" -Reason "$_ (may need admin)"
     }
 }

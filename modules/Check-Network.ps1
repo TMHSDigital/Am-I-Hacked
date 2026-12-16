@@ -11,8 +11,13 @@ function Invoke-NetworkChecks {
 
     Write-Status "Analyzing active network connections..."
 
-    $connections = Get-NetTCPConnection -ErrorAction SilentlyContinue |
-        Where-Object { $_.State -eq "Established" -and $_.RemoteAddress -ne "::1" -and $_.RemoteAddress -ne "127.0.0.1" }
+    $connections = @()
+    try {
+        $connections = @(Get-NetTCPConnection -ErrorAction Stop |
+            Where-Object { $_.State -eq "Established" -and $_.RemoteAddress -ne "::1" -and $_.RemoteAddress -ne "127.0.0.1" })
+    } catch {
+        if ($_.CategoryInfo.Category -ne 'ObjectNotFound') { Add-CheckError -Module "Network" -Check "TCP connections" -Reason "$_" }
+    }
 
     $trustedPorts = @()
     if ($script:Config.TrustedPorts) { $trustedPorts = $script:Config.TrustedPorts }
@@ -157,7 +162,12 @@ function Invoke-NetworkChecks {
 
     Write-Status "Checking listening ports..."
 
-    $listeners = Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue
+    $listeners = @()
+    try {
+        $listeners = @(Get-NetTCPConnection -State Listen -ErrorAction Stop)
+    } catch {
+        if ($_.CategoryInfo.Category -ne 'ObjectNotFound') { Add-CheckError -Module "Network" -Check "Listening ports" -Reason "$_" }
+    }
 
     $seenListeners = @{}
     foreach ($listener in $listeners) {
@@ -405,7 +415,7 @@ function Invoke-NetworkChecks {
             }
         }
     } catch {
-        Write-Status "Could not check firewall status (may need admin)." -Color Yellow
+        Add-CheckError -Module "Network" -Check "Firewall status" -Reason "$_ (may need admin)"
     }
 
 }

@@ -10,7 +10,8 @@ function Generate-HtmlReport {
         [string]$OutputFile,
         [timespan]$Duration,
         [string]$Version,
-        [int]$SuppressedCount = 0
+        [int]$SuppressedCount = 0,
+        [object[]]$CheckErrors = @()
     )
 
     $sevCounts = Get-SeverityCounts $Findings
@@ -24,26 +25,22 @@ function Generate-HtmlReport {
     $score = [math]::Max(0, [math]::Min(100, [math]::Round(100 - $penalty)))
     $scoreColor = if ($score -ge 80) { "#22c55e" } elseif ($score -ge 50) { "#f59e0b" } else { "#ef4444" }
 
-    $verdict = "CLEAN"
-    $verdictColor = "#22c55e"
-    $verdictIcon = "check"
-    $verdictMessage = "No critical issues detected. Your system appears clean."
+    $CheckErrors = @($CheckErrors | Where-Object { $_ })
+    $verdict = (Get-ScanVerdict -Critical $critCount -Warning $warnCount -CheckErrorCount $CheckErrors.Count).Verdict
+    switch ($verdict) {
+        "COMPROMISED" { $verdictColor = "#ef4444"; $verdictIcon = "critical"; $verdictMessage = "Critical indicators of compromise detected. Immediate action required." }
+        "INCOMPLETE"  { $verdictColor = "#f59e0b"; $verdictIcon = "warning";  $verdictMessage = "$($CheckErrors.Count) check(s) could not run, so this scan cannot confirm the system is clean. See Scan Coverage below." }
+        "SUSPICIOUS"  { $verdictColor = "#f59e0b"; $verdictIcon = "warning";  $verdictMessage = "Multiple warnings detected. Investigation recommended." }
+        "CAUTION"     { $verdictColor = "#eab308"; $verdictIcon = "warning";  $verdictMessage = "Some warnings found. Review the findings below." }
+        default       { $verdictColor = "#22c55e"; $verdictIcon = "check";    $verdictMessage = "No critical issues detected. Your system appears clean." }
+    }
 
-    if ($critCount -gt 0) {
-        $verdict = "COMPROMISED"
-        $verdictColor = "#ef4444"
-        $verdictIcon = "critical"
-        $verdictMessage = "Critical indicators of compromise detected. Immediate action required."
-    } elseif ($warnCount -gt 3) {
-        $verdict = "SUSPICIOUS"
-        $verdictColor = "#f59e0b"
-        $verdictIcon = "warning"
-        $verdictMessage = "Multiple warnings detected. Investigation recommended."
-    } elseif ($warnCount -gt 0) {
-        $verdict = "CAUTION"
-        $verdictColor = "#eab308"
-        $verdictIcon = "warning"
-        $verdictMessage = "Some warnings found. Review the findings below."
+    $coverageHtml = ""
+    if ($CheckErrors.Count -gt 0) {
+        $items = ($CheckErrors | ForEach-Object {
+            "<li><strong>$([System.Net.WebUtility]::HtmlEncode("$($_.Check)"))</strong> ($([System.Net.WebUtility]::HtmlEncode("$($_.Module)"))): $([System.Net.WebUtility]::HtmlEncode("$($_.Reason)"))</li>"
+        }) -join "`n"
+        $coverageHtml = "<div class=`"system-info scan-coverage`"><div><span class=`"label`">Scan Coverage</span><span class=`"value`">These checks could not run. Re-run as Administrator, or investigate why they failed.</span></div><ul>$items</ul></div>"
     }
 
     $categories = $Findings | Group-Object Category | Sort-Object @{
@@ -785,6 +782,8 @@ function Generate-HtmlReport {
         </div>
 
         ${categoryChartHtml}
+
+        ${coverageHtml}
 
         <div class="system-info">
             <div><span class="label">Computer</span><span class="value">$([System.Net.WebUtility]::HtmlEncode($SystemInfo.ComputerName))</span></div>

@@ -39,6 +39,43 @@ function Get-SeverityCounts {
     }
 }
 
+# Checks that could not run (module crash, failed query, missing access). A scan with any
+# entry here is INCOMPLETE: it must never be reported as CLEAN.
+$script:CheckErrors = [System.Collections.ArrayList]::new()
+
+function Add-CheckError {
+    <# Records a check that could not run, and prints it. Use for whole-check failures, not per-item ones. #>
+    param(
+        [string]$Module,
+        [string]$Check,
+        [string]$Reason
+    )
+    $entry = [PSCustomObject]@{
+        Module = $Module
+        Check  = $Check
+        Reason = (Invoke-Redact $Reason)
+    }
+    [void]$script:CheckErrors.Add($entry)
+    Write-Status "Could not run $Check ($Module): $Reason" -Color Yellow
+}
+
+function Get-ScanVerdict {
+    <#
+        Single source for the verdict and the CI exit code.
+          COMPROMISED (exit 2) - any CRITICAL finding
+          INCOMPLETE  (exit 3) - no CRITICAL, but one or more checks could not run
+          SUSPICIOUS  (exit 1) - more than 3 WARNING findings
+          CAUTION     (exit 1) - 1 to 3 WARNING findings
+          CLEAN       (exit 0) - nothing above
+    #>
+    param([int]$Critical, [int]$Warning, [int]$CheckErrorCount = 0)
+    if ($Critical -gt 0)        { return [PSCustomObject]@{ Verdict = "COMPROMISED"; ExitCode = 2 } }
+    if ($CheckErrorCount -gt 0) { return [PSCustomObject]@{ Verdict = "INCOMPLETE";  ExitCode = 3 } }
+    if ($Warning -gt 3)         { return [PSCustomObject]@{ Verdict = "SUSPICIOUS";  ExitCode = 1 } }
+    if ($Warning -gt 0)         { return [PSCustomObject]@{ Verdict = "CAUTION";     ExitCode = 1 } }
+    return [PSCustomObject]@{ Verdict = "CLEAN"; ExitCode = 0 }
+}
+
 function Write-Banner {
     Write-Host ""
     $lines = @(
@@ -1287,6 +1324,6 @@ function Compare-Baseline {
 
         Write-Status "Baseline comparison complete."
     } catch {
-        Write-Status "Could not compare baseline: $_" -Color Yellow
+        Add-CheckError -Module "Baseline" -Check "Baseline comparison" -Reason "$_"
     }
 }

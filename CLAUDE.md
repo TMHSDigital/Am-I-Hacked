@@ -106,7 +106,7 @@ Individual modules do not need to handle redaction.
 - Suppresses ASCII banner (plain-text header instead), uses ASCII-only verdict box, and suppresses browser auto-open
 - Auto-enables `-Redact` so operator identity is never leaked
 - Prints a JSON summary to stdout after all output, delimited by `---AMIHACKED-SUMMARY-JSON---`
-- Exits with structured code: 0 = clean, 1 = warnings, 2 = critical
+- Exits with structured code: 0 = clean, 1 = warnings, 2 = critical, 3 = incomplete (a check could not run; see `checkErrors` in the summary)
 
 Non-interactive environments auto-enable these behaviors: a host started with `-NonInteractive` (detected from the command line) or a session where `[Environment]::UserInteractive` is false.
 

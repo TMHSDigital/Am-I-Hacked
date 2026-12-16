@@ -6,7 +6,12 @@ Author: Am I Hacked Project
 #>
 
 function Invoke-ProcessesChecks {
-    $processes = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue
+    $processes = @()
+    try {
+        $processes = @(Get-CimInstance Win32_Process -ErrorAction Stop)
+    } catch {
+        Add-CheckError -Module "Processes" -Check "Process inventory" -Reason "$_"
+    }
     $whitelist = @()
     if ($script:Config.ProcessWhitelist) {
         $whitelist = $script:Config.ProcessWhitelist | ForEach-Object { $_.ToLower() }
@@ -192,7 +197,12 @@ function Invoke-ProcessesChecks {
 
     Write-Status "Analyzing Windows services..."
 
-    $services = Get-CimInstance Win32_Service -ErrorAction SilentlyContinue
+    $services = @()
+    try {
+        $services = @(Get-CimInstance Win32_Service -ErrorAction Stop)
+    } catch {
+        Add-CheckError -Module "Processes" -Check "Service inventory" -Reason "$_"
+    }
 
     foreach ($svc in $services) {
         $svcPath = $svc.PathName

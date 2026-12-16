@@ -15,7 +15,7 @@ function Invoke-AccountsChecks {
     Write-Status "Enumerating local user accounts..."
 
     try {
-        $localUsers = Get-LocalUser -ErrorAction SilentlyContinue
+        $localUsers = Get-LocalUser -ErrorAction Stop
 
         foreach ($user in $localUsers) {
             try {
@@ -80,7 +80,7 @@ function Invoke-AccountsChecks {
             }
         }
     } catch {
-        Write-Status "Could not enumerate local users: $_" -Color Yellow
+        Add-CheckError -Module "Accounts" -Check "Local users" -Reason "$_"
     }
 
     # ── 2. Administrator Group Members ───────────────────────────────────
@@ -119,7 +119,7 @@ function Invoke-AccountsChecks {
             -Details @{ Members = $adminGroup | ForEach-Object { $_.Name } }
 
     } catch {
-        Write-Status "Could not check admin group (may need admin)." -Color Yellow
+        Add-CheckError -Module "Accounts" -Check "Administrators group" -Reason "$_ (may need admin)"
     }
 
     # ── 3. Failed Login Analysis ─────────────────────────────────────────
@@ -177,7 +177,7 @@ function Invoke-AccountsChecks {
             }
         }
     } catch {
-        Write-Status "Could not read Security event log (requires admin)." -Color Yellow
+        Add-CheckError -Module "Accounts" -Check "Security event log" -Reason "$_ (requires admin)"
         Add-Finding -Severity "INFO" -Category "Account" `
             -RuleId "AIH-ACCT-EVENTLOG-ACCESS-DENIED" `
             -Title "Event Log Access Denied" `
