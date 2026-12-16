@@ -112,11 +112,8 @@ function Test-TempFile {
 
     Write-Status "Scanning temp and AppData for suspicious files..."
 
-    $tempDirs = @(
-        $env:TEMP,
-        "$env:LOCALAPPDATA\Temp",
-        "$env:SystemRoot\Temp"
-    ) | Where-Object { $_ -and (Test-Path $_) } | Sort-Object -Unique
+    # Compared by long path, so an 8.3 TEMP (ADMINI~1) and its long form are walked once
+    $tempDirs = @(Get-UniqueDirectory @($env:TEMP, "$env:LOCALAPPDATA\Temp", "$env:SystemRoot\Temp"))
 
     $trustedAppDirs = @("WindowsApps", "Microsoft\\WindowsApps")
     if ($script:Config.TrustedAppDirs) {

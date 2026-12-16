@@ -458,6 +458,24 @@ try {
     foreach ($fsCheck in $fsChecks) { Remove-Item "Function:\$fsCheck" -ErrorAction SilentlyContinue }
     . "$repoRoot\modules\Check-FileSystem.ps1"
 
+    Write-TestHeader "Temp Scan Walks Each Folder Once"
+    $fakeLocal = Join-Path $testTempDir "fake local appdata"
+    $fakeTemp = Join-Path $fakeLocal "Temp"
+    New-Item -ItemType Directory -Path $fakeTemp -Force | Out-Null
+    Set-Content -Path (Join-Path $fakeTemp "dropper.ps1") -Value "Write-Output 1"
+    $fakeShort = try { (New-Object -ComObject Scripting.FileSystemObject).GetFolder($fakeTemp).ShortPath } catch { $fakeTemp }
+    $savedTemp = $env:TEMP; $savedLocal = $env:LOCALAPPDATA
+    try {
+        $env:TEMP = $fakeShort
+        $env:LOCALAPPDATA = $fakeLocal
+        $script:Findings = [System.Collections.ArrayList]::new()
+        Test-TempFile *> $null
+    } finally {
+        $env:TEMP = $savedTemp; $env:LOCALAPPDATA = $savedLocal
+    }
+    $dropperHits = @($script:Findings | Where-Object { "$($_.Key)" -like "*dropper.ps1" })
+    Assert-True ($dropperHits.Count -eq 1) "A file in TEMP is reported once when TEMP is the 8.3 form of LOCALAPPDATA\Temp" "$($dropperHits.Count) findings (TEMP=$fakeShort)"
+
     Write-TestHeader "Accounts Without PasswordLastSet"
     . "$repoRoot\modules\Check-Accounts.ps1"
     function Get-LocalUser {
