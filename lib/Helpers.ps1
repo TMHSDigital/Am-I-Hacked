@@ -186,6 +186,35 @@ function Write-SectionEnd {
 
 # ── Paths ────────────────────────────────────────────────────────────────────
 
+function Get-Native64Host {
+    <#
+        The 64-bit PowerShell to relaunch under when a 32-bit host runs on 64-bit Windows, else $null.
+        A 32-bit host sees SysWOW64 as System32 and the WOW6432Node registry view, so it cannot scan the real system.
+    #>
+    param(
+        [bool]$Is64BitOS = [Environment]::Is64BitOperatingSystem,
+        [bool]$Is64BitProcess = [Environment]::Is64BitProcess,
+        [string]$Edition = $PSVersionTable.PSEdition
+    )
+    if (-not $Is64BitOS -or $Is64BitProcess) { return $null }
+    if ($Edition -eq "Core") { return (Join-Path "$env:ProgramW6432" "PowerShell\7\pwsh.exe") }
+    return (Join-Path $env:SystemRoot "Sysnative\WindowsPowerShell\v1.0\powershell.exe")
+}
+
+function ConvertTo-ArgumentList {
+    <# Bound script parameters as an argument list for powershell.exe -File (arrays comma-joined, empty values dropped). #>
+    param([System.Collections.IDictionary]$Parameters)
+    foreach ($name in $Parameters.Keys) {
+        $value = $Parameters[$name]
+        if ($value -is [System.Management.Automation.SwitchParameter]) {
+            if ($value.IsPresent) { "-$name" }
+            continue
+        }
+        $text = if ($value -is [array]) { (@($value) | Where-Object { "$_" }) -join "," } else { "$value" }
+        if ($text) { "-$name"; $text }
+    }
+}
+
 function Get-LongPath {
     <# Expands 8.3 short components (e.g. ADMINI~1) so one folder compares equal however it was spelled. #>
     param([string]$Path)

@@ -109,6 +109,12 @@ try {
     $sameTemp = ((Get-LongPath $env:TEMP).TrimEnd('\') -eq (Get-LongPath "$env:LOCALAPPDATA\Temp").TrimEnd('\'))
     Assert-True ((-not $sameTemp) -or $tempPair.Count -eq 1) "TEMP and LOCALAPPDATA\Temp are scanned once when they are the same folder" ($tempPair -join " | ")
 
+    Write-TestHeader "32-bit Host Relaunch"
+    Assert-True ($null -eq (Get-Native64Host -Is64BitOS $true -Is64BitProcess $true) -and $null -eq (Get-Native64Host -Is64BitOS $false -Is64BitProcess $false)) "No relaunch for a 64-bit host or a 32-bit OS"
+    Assert-True ((Get-Native64Host -Is64BitOS $true -Is64BitProcess $false -Edition "Desktop") -like "*\Sysnative\WindowsPowerShell\v1.0\powershell.exe") "A 32-bit Windows PowerShell relaunches through Sysnative"
+    $argList = @(ConvertTo-ArgumentList ([ordered]@{ OutputPath = "C:\r x"; SkipModules = @("Network", "Accounts"); Modules = @(); Offline = [switch]$true; Redact = [switch]$false }))
+    Assert-True (($argList -join "|") -eq "-OutputPath|C:\r x|-SkipModules|Network,Accounts|-Offline") "Bound parameters become a -File argument list (arrays joined, empty and false values dropped)" ($argList -join "|")
+
     Write-TestHeader "Progress Bar Bounds"
     $savedTotal = $script:ModuleTotal; $savedIndex = $script:ModuleIndex
     $script:ModuleTotal = 2; $script:ModuleIndex = 0
@@ -920,6 +926,16 @@ try {
         $bJson = Get-ChildItem $bdir -Filter "AmIHacked_*.json" | Select-Object -First 1
         $bFindings = if ($bJson) { @((Get-Content $bJson.FullName -Raw | ConvertFrom-Json).Findings) } else { @() }
         Assert-True ((Test-Path (Join-Path $bdir "baseline_latest.json")) -and $bJson -and @($bFindings | Where-Object { $_.RuleId -eq "AIH-GEN-NO-BASELINE" }).Count -eq 0) "A baseline created with -OutputPath is auto-compared by later scans with the same -OutputPath"
+
+        $wow64Ps = Join-Path $env:SystemRoot "SysWOW64\WindowsPowerShell\v1.0\powershell.exe"
+        if ([Environment]::Is64BitOperatingSystem -and (Test-Path $wow64Ps)) {
+            Write-TestHeader "32-bit Host Relaunch (end to end)"
+            $wowDir = Join-Path $testTempDir "reports_wow64"
+            New-Item -ItemType Directory -Path $wowDir -Force | Out-Null
+            $wowOut = & $wow64Ps -NoProfile -ExecutionPolicy Bypass -File "$repoRoot\AmIHacked.ps1" -OutputPath $wowDir -Offline -CIMode `
+                -SkipModules "Processes,Network,Accounts,FileSystem,DefenseEvasion,Baseline" 2>&1 | Out-String
+            Assert-True ($wowOut -match "relaunching under 64-bit PowerShell" -and $wowOut -match "---AMIHACKED-SUMMARY-JSON---") "A scan started from 32-bit PowerShell relaunches under 64-bit and completes"
+        }
 
         Write-TestHeader "Documented CI Summary Recipe"
         # Exactly the recipe in README.md / CLAUDE.md: 2>&1 capture, split on the delimiter

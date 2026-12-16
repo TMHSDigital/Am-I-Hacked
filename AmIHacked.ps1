@@ -105,6 +105,22 @@ $script:Version = "0.6.0"
 
 . (Join-Path $PSScriptRoot "lib\Helpers.ps1")
 
+# ── 32-bit host on 64-bit Windows: relaunch, or every System32/registry check sees the WOW64 view ──
+
+$native64 = Get-Native64Host
+if ($native64) {
+    if (-not (Test-Path $native64)) {
+        Write-Host "  [X] 32-bit PowerShell on 64-bit Windows, and no 64-bit PowerShell was found at $native64. Run the scan from 64-bit PowerShell." -ForegroundColor Red
+        exit 3
+    }
+    Write-Host "  [*] 32-bit PowerShell on 64-bit Windows: relaunching under 64-bit PowerShell so System32 and the registry are not redirected." -ForegroundColor Yellow
+    $relaunchArgs = @(ConvertTo-ArgumentList $PSBoundParameters)
+    $hostArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass")
+    if ($hostNonInteractive) { $hostArgs += "-NonInteractive" }
+    & $native64 @hostArgs -File $PSCommandPath @relaunchArgs
+    exit $LASTEXITCODE
+}
+
 # ── Module Discovery & Selection ─────────────────────────────────────────────
 
 $modulesDir = Join-Path $PSScriptRoot "modules"
