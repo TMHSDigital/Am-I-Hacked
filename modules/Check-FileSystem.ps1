@@ -546,7 +546,7 @@ function Test-AdvancedPersistence {
                     -MITRE @("T1547.004")
             }
 
-            $expectedUserinit = "C:\Windows\system32\userinit.exe,"
+            $expectedUserinit = "$env:SystemRoot\system32\userinit.exe,"
             if ($winlogon.Userinit -and $winlogon.Userinit.Trim() -ne $expectedUserinit -and $winlogon.Userinit.Trim() -ne $expectedUserinit.TrimEnd(',')) {
                 Add-Finding -Severity "CRITICAL" -Category "FileSystem" `
                     -RuleId "AIH-FS-WINLOGON-USERINIT" `
@@ -593,7 +593,7 @@ function Test-ComHijacking {
                     }
                 }
 
-                if ($dllPath -notmatch "^C:\\Windows\\" -and $dllPath -notmatch "^C:\\Program Files") {
+                if ($dllPath -notmatch "^$([regex]::Escape($env:SystemRoot))\\" -and $dllPath -notmatch "^$([regex]::Escape($env:SystemDrive))\\Program Files") {
                     if (-not (Test-Path $dllPath)) { continue }  # stale registration — file gone, can't be exploited
                     $comSig = Get-FileSignature -FilePath $dllPath
                     if ($comSig -and ($comSig.Status -eq "Valid" -or (Test-SignatureUnknown $comSig))) { continue }
@@ -954,7 +954,7 @@ function Test-DefenderExclusion {
         if ($exclusionPaths.Count -gt 0) {
             foreach ($path in $exclusionPaths) {
                 $severity = "WARNING"
-                if ($path -match "\\Temp\\" -or $path -match "\\AppData\\" -or $path -match "C:\\$") {
+                if ($path -match "\\Temp\\" -or $path -match "\\AppData\\" -or $path -match "^[A-Za-z]:\\?$") {
                     $severity = "CRITICAL"
                 }
 

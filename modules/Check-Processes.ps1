@@ -39,7 +39,7 @@ function Invoke-ProcessesChecks {
 
             if ($whitelist -contains $procName) { continue }
             if (-not $procPath) { continue }
-            if ($procPath -match '^C:\\Program Files\\WindowsApps\\') { continue }
+            if ($procPath -match "^$([regex]::Escape($env:ProgramFiles))\\WindowsApps\\") { continue }
             if ($script:Config.TrustedAppDirs) {
                 $inTrustedDir = $false
                 foreach ($dir in $script:Config.TrustedAppDirs) {

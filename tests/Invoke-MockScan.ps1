@@ -469,6 +469,23 @@ try {
     $ipWrong = @($ipCases | Where-Object { (Get-UrlIpHost $_[0]) -ne $_[1] } | ForEach-Object { $_[0] })
     Assert-True ($ipWrong.Count -eq 0) "BITS raw-IP check recognises IP literal hosts in full URLs" ($ipWrong -join ", ")
 
+    Write-TestHeader "Windows On Another Drive"
+    function Get-ItemProperty {
+        param([Parameter(Position = 0)][string]$Path, [string]$Name)
+        if ($Path -like "*\Winlogon") { return [PSCustomObject]@{ Shell = "explorer.exe"; Userinit = "D:\Windows\system32\userinit.exe," } }
+        return $null
+    }
+    $savedRoot = $env:SystemRoot
+    try {
+        $env:SystemRoot = "D:\Windows"
+        $script:Findings = [System.Collections.ArrayList]::new()
+        Test-AdvancedPersistence *> $null
+    } finally {
+        $env:SystemRoot = $savedRoot
+        Remove-Item Function:\Get-ItemProperty
+    }
+    Assert-True (@($script:Findings | Where-Object { $_.RuleId -eq "AIH-FS-WINLOGON-USERINIT" }).Count -eq 0) "Default Userinit on a D: system drive is not flagged" (($script:Findings | ForEach-Object Title) -join ", ")
+
     Write-TestHeader "Temp Scan Walks Each Folder Once"
     $fakeLocal = Join-Path $testTempDir "fake local appdata"
     $fakeTemp = Join-Path $fakeLocal "Temp"
