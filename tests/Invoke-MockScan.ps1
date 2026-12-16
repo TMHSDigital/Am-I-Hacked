@@ -1149,7 +1149,7 @@ try {
     Assert-True ($clWrong.Count -eq 0) "Autorun and task command lines are classified by one shared rule table" ($clWrong -join " | ")
 
     Write-TestHeader "Run Key Entries"
-    function Get-ItemProperty { [CmdletBinding()] param([Parameter(Position = 0)][string]$Path) if ($Path -like "HKCU:*\Run") { [PSCustomObject]@{ PSPath = "x"; PSParentPath = "y"; "(default)" = ""; App = "C:\a.exe" } } }
+    function Get-ItemProperty { [CmdletBinding()] param([Parameter(Position = 0)][string]$Path) if ($Path -eq "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run") { [PSCustomObject]@{ PSPath = "x"; PSParentPath = "y"; "(default)" = ""; App = "C:\a.exe" } } }
     $runEntries = @(Get-RunKeyEntry)
     Remove-Item Function:\Get-ItemProperty
     Assert-True ($runEntries.Count -eq 1 -and $runEntries[0].Name -eq "App" -and $runEntries[0].Key -eq "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -and $runEntries[0].Value -eq "C:\a.exe") "Get-RunKeyEntry returns Run values only (no PS* properties or default value)" (($runEntries | ForEach-Object { "$($_.Key)|$($_.Name)" }) -join ", ")
@@ -1213,6 +1213,38 @@ try {
     Assert-True $extraOk "New Administrators members, Startup items, root certificates, IFEO debuggers and WMI subscriptions are each reported once" (($script:Findings | Where-Object { $_.RuleId -like "AIH-BASE-NEW-*" } | ForEach-Object { "$($_.RuleId)=$($_.Key)" }) -join ", ")
     Remove-Item Function:\Get-NetTCPConnection, Function:\Get-CimInstance, Function:\Get-LocalUser, Function:\Get-ItemProperty
     Remove-Item Function:\Get-ScheduledTask, Function:\Get-MpPreference
+    . "$repoRoot\lib\Helpers.ps1"
+
+    Write-TestHeader "Baseline Changes To Known Items"
+    $script:KState = @{ SvcPath = "C:\svc\good.exe"; Run = "C:\app\app.exe"; Enabled = $false; Extra = $false }
+    function Get-NetTCPConnection { [CmdletBinding()] param([string]$State) }
+    function Get-CimInstance { [CmdletBinding()] param([Parameter(Position = 0)][string]$ClassName, [string]$Namespace)
+        if ($ClassName -eq "Win32_Service") {
+            [PSCustomObject]@{ Name = "GoodSvc"; DisplayName = "Good"; PathName = $script:KState.SvcPath; StartName = "LocalSystem"; StartMode = "Auto" }
+            [PSCustomObject]@{ Name = "AarSvc"; DisplayName = "Agent Activation"; PathName = "C:\Windows\system32\svchost.exe -k AarSvcGroup"; StartName = "LocalSystem"; StartMode = "Manual" }
+            [PSCustomObject]@{ Name = "AarSvc_$(if ($script:KState.Extra) { 'beef1' } else { 'cafe1' })"; DisplayName = "Agent Activation"; PathName = "C:\Windows\system32\svchost.exe -k AarSvcGroup"; StartName = "LocalSystem"; StartMode = "Manual" }
+            if ($script:KState.Extra) { [PSCustomObject]@{ Name = "Updater_c0ffee"; DisplayName = "x"; PathName = "C:\Users\Public\u.exe"; StartName = "LocalSystem"; StartMode = "Auto" } }
+        } }
+    function Get-LocalUser { [CmdletBinding()] param() [PSCustomObject]@{ Name = "guest2"; Enabled = $script:KState.Enabled; SID = [PSCustomObject]@{ Value = "S-1-5-21-1-2-3-1100" } } }
+    function Get-ItemProperty { [CmdletBinding()] param([Parameter(Position = 0)][string]$Path, [string]$Name)
+        if ($Path -eq "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run") { [PSCustomObject]@{ App = $script:KState.Run } } }
+    function Get-ScheduledTask { [CmdletBinding()] param() }
+    function Get-MpPreference { [CmdletBinding()] param() [PSCustomObject]@{ ExclusionPath = @(); ExclusionProcess = @(); ExclusionExtension = @() } }
+    function Get-BaselineAdminMember { }; function Get-BaselineStartupItem { }; function Get-BaselineRootCertificate { }; function Get-BaselineIfeoDebugger { }; function Get-BaselineWmiSubscription { }
+    $kBaseline = Join-Path $testTempDir "known_items_baseline.json"
+    [void](Export-Baseline -FilePath $kBaseline *> $null)
+    $script:KState.SvcPath = "C:\Users\Public\other.exe"; $script:KState.Run = "C:\Users\Public\other.exe"; $script:KState.Enabled = $true; $script:KState.Extra = $true
+    $script:Findings = [System.Collections.ArrayList]::new()
+    Compare-Baseline -BaselinePath $kBaseline *> $null
+    $kf = @($script:Findings | ForEach-Object { "$($_.RuleId)=$($_.Key)" })
+    Assert-True ($kf -contains "AIH-BASE-SERVICE-CHANGED=GoodSvc" -and $kf -contains "AIH-BASE-AUTORUN-CHANGED=HKCU:\Software\Microsoft\Windows\CurrentVersion\Run\App" -and $kf -contains "AIH-BASE-ACCOUNT-ENABLED=guest2") "A changed service path, a changed Run value and a re-enabled account are reported" ($kf -join ", ")
+    Assert-True ($kf -contains "AIH-BASE-NEW-SERVICE=Updater_c0ffee" -and -not ($kf -match "AarSvc_")) "Per-user service instances of a known service are skipped; other names with a hex suffix are not" ($kf -join ", ")
+    Set-Content (Join-Path $testTempDir "truncated_baseline.json") '{ "Timestamp": "2026-01-01T00:00:00Z", "Services": [ '
+    $script:Findings = [System.Collections.ArrayList]::new()
+    Compare-Baseline -BaselinePath (Join-Path $testTempDir "truncated_baseline.json") *> $null
+    Assert-True (@($script:Findings | Where-Object { $_.RuleId -eq "AIH-BASE-UNREADABLE" -and $_.Severity -eq "WARNING" }).Count -eq 1) "A baseline that cannot be parsed is reported"
+    Assert-True ($script:RunKeyPaths -contains "HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run" -and $script:RunKeyPaths -contains "HKCU:\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run") "32-bit and policy Run keys are checked"
+    Remove-Item Function:\Get-NetTCPConnection, Function:\Get-CimInstance, Function:\Get-LocalUser, Function:\Get-ItemProperty, Function:\Get-ScheduledTask, Function:\Get-MpPreference
     . "$repoRoot\lib\Helpers.ps1"
 
     Write-TestHeader "Baseline Integrity"

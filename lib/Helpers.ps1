@@ -15,8 +15,15 @@ $script:RunKeyPaths = @(
     "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run",
     "HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce",
     "HKLM:\Software\Microsoft\Windows\CurrentVersion\Run",
-    "HKLM:\Software\Microsoft\Windows\CurrentVersion\RunOnce"
+    "HKLM:\Software\Microsoft\Windows\CurrentVersion\RunOnce",
+    # 32-bit programs' Run keys, and the policy Run keys, start programs at logon too
+    "HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run",
+    "HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\RunOnce",
+    "HKLM:\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run",
+    "HKCU:\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run"
 )
+# The four keys baselines covered before the list grew, for comparing against older baselines
+$script:LegacyRunKeyPaths = @($script:RunKeyPaths[0..3])
 
 $script:CategoryDisplayNames = @{
     "Process"        = "Process & Service Analysis"
@@ -1580,6 +1587,7 @@ function Get-BaselineSnapshot {
         RunKeys = @(
             Get-RunKeyEntry | ForEach-Object { @{ Key = $_.Key; Name = $_.Name; Value = $_.Value } }
         )
+        RunKeyPaths = @($script:RunKeyPaths)
 
         LocalAccounts = @(
             Get-LocalUser -ErrorAction SilentlyContinue | ForEach-Object {
@@ -1673,7 +1681,21 @@ function Compare-Baseline {
             return
         }
 
-        $old = Read-JsonFile $BaselinePath
+        $old = $null
+        $parseError = $null
+        try { $old = Read-JsonFile $BaselinePath } catch { $parseError = $_.Exception.Message }
+        $missingKeys = @(if ($old) { @("Timestamp", "Services", "LocalAccounts", "RunKeys") | Where-Object { -not $old.PSObject.Properties[$_] } })
+        if (-not $old -or $missingKeys.Count -gt 0) {
+            # A baseline that cannot be used must not look like "nothing changed"
+            Add-Finding -Severity "WARNING" -Category "Baseline" `
+                -RuleId "AIH-BASE-UNREADABLE" -Key "$BaselinePath" `
+                -Title "Baseline Could Not Be Used" `
+                -Description "The baseline file '$BaselinePath' could not be used for comparison: $(if ($parseError) { "it is not valid JSON ($parseError)" } elseif (-not $old) { 'it is empty' } else { "it lacks $($missingKeys -join ', ')" }). No change detection was done. The file may be truncated, damaged or tampered with." `
+                -Remediation "Restore the baseline from an off-machine copy, or create a new one on a known-clean system with -CreateBaseline." `
+                -Details @{ Path = $BaselinePath; Error = $parseError; MissingKeys = $missingKeys } `
+                -MITRE @("T1565.001")
+            return
+        }
 
         $created = ConvertTo-BaselineDate $old.Timestamp
         try {
@@ -1719,8 +1741,25 @@ function Compare-Baseline {
         }
 
         $oldSvcNames = $old.Services | ForEach-Object { $_.Name }
+        $oldSvcByName = @{}
+        foreach ($os in @($old.Services)) { if ($os) { $oldSvcByName["$($os.Name)".ToLowerInvariant()] = $os } }
         foreach ($svc in @($current.Services)) {
-            if ($svc.Name -match '_[0-9a-f]{5,}$') { continue }  # skip per-user session service instances (e.g. AarSvc_ddff8)
+            # Per-user service instances (AarSvc_ddff8) are new in every logon session: skip one only when its
+            # template service (the name without the suffix) is in the baseline
+            if ($svc.Name -match '^(.+)_[0-9a-f]{5,}$' -and $Matches[1] -in $oldSvcNames) { continue }
+            $known = $oldSvcByName["$($svc.Name)".ToLowerInvariant()]
+            if ($known) {
+                $changes = @(foreach ($f in "Path", "Account", "StartMode") { if ($known.PSObject.Properties[$f] -and "$($known.$f)" -ne "$($svc.$f)") { "$f '$($known.$f)' -> '$($svc.$f)'" } })
+                if ($changes.Count -gt 0) {
+                    Add-Finding -Severity "WARNING" -Category "Baseline" `
+                        -RuleId "AIH-BASE-SERVICE-CHANGED" -Key "$($svc.Name)" `
+                        -Title "Service Changed: $($svc.Name)" `
+                        -Description "Service '$($svc.DisplayName)' ($($svc.Name)) changed since the baseline from $($baselineWhen): $($changes -join '; ')." `
+                        -Remediation "Verify the change is legitimate: Get-CimInstance Win32_Service -Filter $(ConvertTo-PSLiteral "Name='$(ConvertTo-WqlString $svc.Name)'") | Format-List *" `
+                        -Details @{ Name = $svc.Name; OldPath = $known.Path; NewPath = $svc.Path; OldAccount = $known.Account; NewAccount = $svc.Account; OldStartMode = $known.StartMode; NewStartMode = $svc.StartMode; BaselineDate = $old.Timestamp } `
+                        -MITRE @("T1543.003")
+                }
+            }
             if ($svc.Name -notin $oldSvcNames) {
                 Add-Finding -Severity "WARNING" -Category "Baseline" `
                     -RuleId "AIH-BASE-NEW-SERVICE" -Key "$($svc.Name)" `
@@ -1733,7 +1772,19 @@ function Compare-Baseline {
         }
 
         $oldAccounts = $old.LocalAccounts | ForEach-Object { $_.Name }
+        $oldAccountByName = @{}
+        foreach ($oa in @($old.LocalAccounts)) { if ($oa) { $oldAccountByName["$($oa.Name)".ToLowerInvariant()] = $oa } }
         foreach ($acct in @($current.LocalAccounts)) {
+            $knownAcct = $oldAccountByName["$($acct.Name)".ToLowerInvariant()]
+            if ($knownAcct -and $knownAcct.PSObject.Properties["Enabled"] -and -not $knownAcct.Enabled -and $acct.Enabled) {
+                Add-Finding -Severity "CRITICAL" -Category "Baseline" `
+                    -RuleId "AIH-BASE-ACCOUNT-ENABLED" -Key "$($acct.Name)" `
+                    -Title "Disabled Account Re-Enabled: $($acct.Name)" `
+                    -Description "Account '$($acct.Name)' was disabled in the baseline from $baselineWhen and is enabled now. Re-enabling a dormant account is a common way to keep access." `
+                    -Remediation "If unexpected, disable it again: Disable-LocalUser -Name $(ConvertTo-PSLiteral $acct.Name)" `
+                    -Details @{ Name = $acct.Name; BaselineDate = $old.Timestamp } `
+                    -MITRE @("T1078.003")
+            }
             if ($acct.Name -notin $oldAccounts) {
                 Add-Finding -Severity "CRITICAL" -Category "Baseline" `
                     -RuleId "AIH-BASE-NEW-ACCOUNT" -Key "$($acct.Name)" `
@@ -1746,7 +1797,22 @@ function Compare-Baseline {
         }
 
         $oldRunEntries = $old.RunKeys | ForEach-Object { "$($_.Key)\$($_.Name)" }
+        $oldRunValues = @{}
+        foreach ($or in @($old.RunKeys)) { if ($or) { $oldRunValues["$($or.Key)\$($or.Name)".ToLowerInvariant()] = "$($or.Value)" } }
+        # Older baselines did not cover every Run key: compare only the keys this baseline recorded
+        $coveredRunKeys = if ($old.PSObject.Properties["RunKeyPaths"]) { @($old.RunKeyPaths) } else { $script:LegacyRunKeyPaths }
         foreach ($run in @($current.RunKeys)) {
+            if ($run.Key -notin $coveredRunKeys) { continue }
+            $runId = "$($run.Key)\$($run.Name)"
+            if ($oldRunValues.ContainsKey($runId.ToLowerInvariant()) -and $oldRunValues[$runId.ToLowerInvariant()] -ne "$($run.Value)") {
+                Add-Finding -Severity "WARNING" -Category "Baseline" `
+                    -RuleId "AIH-BASE-AUTORUN-CHANGED" -Key "$runId" `
+                    -Title "Autorun Entry Changed: $($run.Name)" `
+                    -Description "Autorun entry '$($run.Name)' at '$($run.Key)' changed since the baseline from $($baselineWhen). Before: '$($oldRunValues[$runId.ToLowerInvariant()])'. Now: '$($run.Value)'." `
+                    -Remediation "If unexpected, remove it: Remove-ItemProperty -Path $(ConvertTo-PSLiteral $run.Key) -Name $(ConvertTo-PSLiteral $run.Name)" `
+                    -Details @{ Key = $run.Key; Name = $run.Name; OldValue = $oldRunValues[$runId.ToLowerInvariant()]; NewValue = $run.Value; BaselineDate = $old.Timestamp } `
+                    -MITRE @("T1547.001")
+            }
             if ("$($run.Key)\$($run.Name)" -notin $oldRunEntries) {
                 Add-Finding -Severity "WARNING" -Category "Baseline" `
                     -RuleId "AIH-BASE-NEW-AUTORUN" -Key "$($run.Key)\$($run.Name)" `

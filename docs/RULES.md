@@ -159,6 +159,10 @@ This file is checked by `tests/Invoke-MockScan.ps1`: every rule ID in the code m
 | `AIH-BASE-NEW-SERVICE` | WARNING | New Service: … | service name |
 | `AIH-BASE-NEW-ACCOUNT` | CRITICAL | New Local Account: … | account name |
 | `AIH-BASE-NEW-AUTORUN` | WARNING | New Autorun Entry: … | registry key\value name |
+| `AIH-BASE-AUTORUN-CHANGED` | WARNING | Autorun Entry Changed: … | key\name |
+| `AIH-BASE-SERVICE-CHANGED` | WARNING | Service Changed: … | service name |
+| `AIH-BASE-ACCOUNT-ENABLED` | CRITICAL | Disabled Account Re-Enabled: … | account name |
+| `AIH-BASE-UNREADABLE` | WARNING | Baseline Could Not Be Used | baseline path |
 | `AIH-BASE-NEW-ADMIN` | CRITICAL | New Administrators Member: … | member SID |
 | `AIH-BASE-NEW-STARTUP-ITEM` | WARNING | New Startup Folder Item: … | file path |
 | `AIH-BASE-NEW-ROOT-CERT` | WARNING | New Trusted Root Certificate: … | thumbprint |
