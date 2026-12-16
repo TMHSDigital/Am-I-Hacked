@@ -29,6 +29,9 @@
 .PARAMETER BaselineHash
     SHA-256 of the baseline file, as printed by -CreateBaseline. If the baseline's hash differs,
     it is not used and a WARNING is raised.
+.PARAMETER CompareTo
+    A previous -ExportJson file. Findings are marked New or Unchanged against it (by rule ID and key), and the
+    findings that disappeared are listed as Resolved, in the console, the HTML report, the JSON export and the CI summary.
 .PARAMETER CreateBaseline
     Export a baseline snapshot of the current system state. Run this on a known-clean system first.
     Refused when the same scan found CRITICAL findings, unless -Force is given.
@@ -66,6 +69,7 @@ param(
     [switch]$Offline,
     [string]$BaselinePath,
     [string]$BaselineHash = "",
+    [string]$CompareTo = "",
     [switch]$CreateBaseline,
     [switch]$Force,
     [switch]$ExportJson,
@@ -335,6 +339,18 @@ try {
     }
 }
 
+# ── Changes since a previous scan (-CompareTo) ───────────────────────────────
+
+$scanChanges = $null
+if ($CompareTo) {
+    try {
+        $scanChanges = Compare-ScanFindings -Findings @($script:Findings) -PreviousJsonPath $CompareTo
+        Write-Status "Since the previous scan: $($scanChanges.New) new, $($scanChanges.Unchanged) unchanged, $(@($scanChanges.Resolved).Count) resolved." -Color Cyan
+    } catch {
+        Add-CheckError -Module "General" -Check "Compare with previous scan" -Reason "Could not read '$CompareTo': $_"
+    }
+}
+
 # ── Generate Report ──────────────────────────────────────────────────────────
 
 Write-SectionEnd
@@ -361,7 +377,8 @@ try {
                         -Version $script:Version `
                         -SuppressedCount $script:SuppressedCount `
                         -CheckErrors @($script:CheckErrors) `
-                        -SuppressedFindings @($script:SuppressedFindings)
+                        -SuppressedFindings @($script:SuppressedFindings) `
+                        -ScanChanges $scanChanges
     $reportWritten = $true
 } catch {
     Add-CheckError -Module "Output" -Check "HTML report" -Reason "$_"
@@ -383,6 +400,7 @@ if ($ExportJson) {
         Findings    = @($script:Findings)
         CheckErrors = @($script:CheckErrors)
         SuppressedFindings = @($script:SuppressedFindings)
+        Resolved    = if ($scanChanges) { @($scanChanges.Resolved) } else { $null }
         Duration    = $duration.TotalSeconds
     })
     try {
@@ -540,6 +558,7 @@ if ($script:NonInteractive) {
             baseline = if ($CreateBaseline -and (Test-Path -LiteralPath (Join-Path $OutputPath "baseline_latest.json"))) { Invoke-Redact (Join-Path $OutputPath "baseline_latest.json") } else { $null }
         }
         schemaVersion = 2
+        changes    = if ($scanChanges) { [ordered]@{ new = $scanChanges.New; unchanged = $scanChanges.Unchanged; resolved = @($scanChanges.Resolved).Count } } else { $null }
         version    = $script:Version
     }
     # Success stream, so both `$out = .\AmIHacked.ps1 ... 2>&1` and a child process's stdout capture it

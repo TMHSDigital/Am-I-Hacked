@@ -360,6 +360,32 @@ function Save-PartialScan {
     }
 }
 
+function Compare-ScanFindings {
+    <#
+        Marks each current finding as New or Unchanged against a previous -ExportJson file (matched on RuleId + Key)
+        and returns the previous findings that no longer appear (Resolved). Sets a Change property on the findings.
+    #>
+    param([object[]]$Findings, [string]$PreviousJsonPath)
+    $previous = @((Read-JsonFile $PreviousJsonPath).Findings | Where-Object { $_ })
+    $id = { param($f) "$($f.RuleId)|$($f.Key)".ToLowerInvariant() }
+    $previousIds = @{}
+    foreach ($p in $previous) { $previousIds[(& $id $p)] = $p }
+    $currentIds = @{}
+    foreach ($f in @($Findings | Where-Object { $_ })) {
+        $key = & $id $f
+        $currentIds[$key] = $true
+        $change = if ($previousIds.ContainsKey($key)) { "Unchanged" } else { "New" }
+        $f | Add-Member -NotePropertyName Change -NotePropertyValue $change -Force
+    }
+    $resolved = @($previous | Where-Object { -not $currentIds.ContainsKey((& $id $_)) } |
+        ForEach-Object { [PSCustomObject]@{ Severity = $_.Severity; RuleId = $_.RuleId; Key = $_.Key; Title = $_.Title } })
+    return [PSCustomObject]@{
+        New       = @($Findings | Where-Object { $_.Change -eq "New" }).Count
+        Unchanged = @($Findings | Where-Object { $_.Change -eq "Unchanged" }).Count
+        Resolved  = $resolved
+    }
+}
+
 function Read-JsonFile {
     <# Parses a JSON file as UTF-8 (with or without BOM) on every PowerShell version; 5.1 would otherwise read it as ANSI. #>
     param([string]$Path)

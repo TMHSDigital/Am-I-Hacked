@@ -215,6 +215,7 @@ If it's a false positive, add a [suppression](#suppressing-false-positives) and 
 | `-CreateBaseline` | Snapshot current system state (prints the baseline's SHA-256); refused when the scan found CRITICAL findings |
 | `-Force` | With `-CreateBaseline`: create the baseline anyway (its verdict is recorded and shown on later comparisons) |
 | `-BaselineHash` | SHA-256 printed by `-CreateBaseline`; the baseline is ignored with a WARNING if it no longer matches |
+| `-CompareTo` | A previous `-ExportJson` file: marks findings New or Unchanged and lists the ones that disappeared as Resolved (report, JSON and CI summary) |
 | `-ExportJson` | Emit findings as JSON alongside HTML (each finding has a stable `RuleId` and `Key`) |
 | `-ExportSarif` | Also write a SARIF 2.1.0 log for SARIF viewers and CI tools (rule IDs, severity levels, fingerprints) |
 | `-VerboseOutput` | Enable verbose console output (same as `-Verbose`) |

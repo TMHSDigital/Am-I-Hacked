@@ -12,7 +12,8 @@ function Generate-HtmlReport {
         [string]$Version,
         [int]$SuppressedCount = 0,
         [object[]]$CheckErrors = @(),
-        [object[]]$SuppressedFindings = @()
+        [object[]]$SuppressedFindings = @(),
+        $ScanChanges = $null
     )
 
     $sevCounts = Get-SeverityCounts $Findings
@@ -148,6 +149,7 @@ function Generate-HtmlReport {
                         <span class="sev-indicator sev-$sevClass"></span>
                         <span class="finding-severity">$($finding.Severity)</span>
                         <span class="finding-title">$([System.Net.WebUtility]::HtmlEncode($finding.Title))</span>
+                        $(if ($finding.PSObject.Properties["Change"] -and $finding.Change -eq "New") { "<span class='change-badge'>NEW</span>" })
                         $mitreHtml
                     </div>
                     <div class="finding-body">
@@ -464,6 +466,15 @@ function Generate-HtmlReport {
             gap: 0.5rem;
             margin-bottom: 2rem;
             flex-wrap: wrap;
+        }
+
+        .change-badge {
+            font-size: 0.7rem;
+            font-weight: 700;
+            padding: 1px 6px;
+            border-radius: 4px;
+            border: 1px solid currentColor;
+            margin-left: 6px;
         }
 
         .filter-search {
@@ -804,6 +815,7 @@ function Generate-HtmlReport {
                 <div class="stat-value">${totalCount}</div>
                 <div class="stat-label">Total Findings</div>
             </div>
+            $(if ($ScanChanges) { "<div class=`"stat-card stat-changes`"><div class=`"stat-value`">$($ScanChanges.New) / $(@($ScanChanges.Resolved).Count)</div><div class=`"stat-label`">New / Resolved since last scan</div></div>" })
             $(if ($SuppressedCount -gt 0) { "<div class=`"stat-card stat-suppressed`"><div class=`"stat-value`">$SuppressedCount</div><div class=`"stat-label`">Suppressed</div></div>" })
         </div>
 

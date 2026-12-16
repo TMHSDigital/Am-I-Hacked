@@ -382,6 +382,20 @@ try {
     $acctRule = $sRules | Where-Object { $_.id -eq "AIH-BASE-NEW-ACCOUNT" }
     Assert-True ($unsignedRule.shortDescription.text -eq "Unsigned/Invalid Process" -and $acctRule.shortDescription.text -eq "New Local Account" -and $acctRule.defaultConfiguration.level -eq "error") "SARIF rule descriptors come from docs/RULES.md (title, and level when the catalogue fixes the severity)" "$($unsignedRule.shortDescription.text) / $($acctRule.shortDescription.text) / $($acctRule.defaultConfiguration.level)"
 
+    Write-TestHeader "Changes Since Last Scan"
+    $prevJson = Join-Path $testTempDir "previous_scan.json"
+    [System.IO.File]::WriteAllText($prevJson, (@{ Findings = @(
+        @{ Severity = "WARNING"; RuleId = "AIH-NET-UNUSUAL-LISTENER"; Key = "6463|Discord"; Title = "Unusual Listening Port: 6463 (Discord)" }
+        @{ Severity = "CRITICAL"; RuleId = "AIH-FS-AUTORUN-SUSPICIOUS"; Key = "HKCU:\Run\Old"; Title = "Suspicious Autorun: Old" }
+    ) } | ConvertTo-Json -Depth 4), [System.Text.UTF8Encoding]::new($false))
+    $curFindings = @(
+        [PSCustomObject]@{ Severity = "WARNING"; RuleId = "AIH-NET-UNUSUAL-LISTENER"; Key = "6463|Discord"; Title = "t" }
+        [PSCustomObject]@{ Severity = "CRITICAL"; RuleId = "AIH-BASE-NEW-ACCOUNT"; Key = "backdoor"; Title = "t" }
+    )
+    $chg = Compare-ScanFindings -Findings $curFindings -PreviousJsonPath $prevJson
+    Assert-True ($chg.New -eq 1 -and $chg.Unchanged -eq 1 -and @($chg.Resolved).Count -eq 1 -and @($chg.Resolved)[0].Key -eq "HKCU:\Run\Old" -and
+                 $curFindings[0].Change -eq "Unchanged" -and $curFindings[1].Change -eq "New") "Findings are marked New or Unchanged against a previous export, and missing ones are Resolved"
+
     Write-TestHeader "IP Helpers"
     Assert-True ((Test-IPInCIDR "8.8.8.8" "0.0.0.0/0") -and (Test-IPInCIDR "20.1.2.3" "20.0.0.0/8") -and -not (Test-IPInCIDR "21.1.2.3" "20.0.0.0/8")) "Test-IPInCIDR handles /0 and /8"
     Assert-True ((Test-IPInCIDR "1.2.3.4" "1.2.3.4/32") -and -not (Test-IPInCIDR "1.2.3.5" "1.2.3.4/32")) "Test-IPInCIDR handles /32"
@@ -1603,6 +1617,12 @@ try {
         $recipeSummary = $null
         try { $recipeSummary = (($output -join "`n") -split "---AMIHACKED-SUMMARY-JSON---")[-1].Trim() | ConvertFrom-Json } catch {}
         Assert-True ($null -ne $recipeSummary -and $recipeSummary.verdict -and $null -ne $recipeSummary.critical) "Documented 2>&1 recipe captures and parses the CI summary"
+        $cmpDir = Join-Path $testTempDir "reports_compare"
+        New-Item -ItemType Directory -Path $cmpDir -Force | Out-Null
+        $cmpOut = & "$repoRoot\AmIHacked.ps1" -OutputPath $cmpDir -Offline -CIMode -CompareTo $prevJson -SkipModules Processes,Network,Accounts,FileSystem,DefenseEvasion,Baseline 2>&1
+        $cmpSummary = $null
+        try { $cmpSummary = (($cmpOut -join "`n") -split "---AMIHACKED-SUMMARY-JSON---")[-1].Trim() | ConvertFrom-Json } catch {}
+        Assert-True ($cmpSummary.changes.resolved -eq 2 -and $cmpSummary.changes.new -ge 1) "-CompareTo puts new/unchanged/resolved counts in the CI summary" "$($cmpSummary.changes | ConvertTo-Json -Compress)"
         Assert-True ($recipeSummary.schemaVersion -eq 2 -and $recipeSummary.exports.html -and $null -eq $recipeSummary.exports.json) "The CI summary has a schema version and the paths of the exports it wrote"
 
         Write-TestHeader "NonInteractive Host"
