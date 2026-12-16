@@ -1500,6 +1500,52 @@ function Get-BaselineWmiSubscription {
     } catch { Write-Verbose "WMI subscriptions not readable: $_" }
 }
 
+function Get-BaselineSnapshot {
+    <# The current system state a baseline records; Export-Baseline writes it and Compare-Baseline diffs against it. #>
+    return @{
+        ListeningPorts = @(
+            Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | ForEach-Object {
+                @{ Port = $_.LocalPort; Address = $_.LocalAddress; PID = $_.OwningProcess }
+            }
+        )
+
+        Services = @(
+            Get-CimInstance Win32_Service -ErrorAction SilentlyContinue | ForEach-Object {
+                @{ Name = $_.Name; DisplayName = $_.DisplayName; Path = $_.PathName; Account = $_.StartName; StartMode = $_.StartMode }
+            }
+        )
+
+        RunKeys = @(
+            Get-RunKeyEntry | ForEach-Object { @{ Key = $_.Key; Name = $_.Name; Value = $_.Value } }
+        )
+
+        LocalAccounts = @(
+            Get-LocalUser -ErrorAction SilentlyContinue | ForEach-Object {
+                @{ Name = $_.Name; Enabled = $_.Enabled; SID = $_.SID.Value }
+            }
+        )
+
+        ScheduledTasks = @(
+            Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.State -ne "Disabled" } | ForEach-Object {
+                $actions = $_.Actions | ForEach-Object { @{ Execute = $_.Execute; Arguments = $_.Arguments } }
+                @{ Name = $_.TaskName; Path = $_.TaskPath; Actions = $actions }
+            }
+        )
+
+        DefenderExclusions = @{
+            Paths      = @(Select-MpExclusion @(try { (Get-MpPreference -ErrorAction SilentlyContinue).ExclusionPath } catch { @() }))
+            Processes  = @(Select-MpExclusion @(try { (Get-MpPreference -ErrorAction SilentlyContinue).ExclusionProcess } catch { @() }))
+            Extensions = @(Select-MpExclusion @(try { (Get-MpPreference -ErrorAction SilentlyContinue).ExclusionExtension } catch { @() }))
+        }
+
+        AdminGroupMembers = @(Get-BaselineAdminMember)
+        StartupItems      = @(Get-BaselineStartupItem)
+        RootCertificates  = @(Get-BaselineRootCertificate)
+        IfeoDebuggers     = @(Get-BaselineIfeoDebugger)
+        WmiSubscriptions  = @(Get-BaselineWmiSubscription)
+    }
+}
+
 function Export-Baseline {
     param(
         [string]$OutputPath,
@@ -1522,48 +1568,10 @@ function Export-Baseline {
             Timestamp = (Get-Date).ToString("o")
             Verdict   = $Verdict
             Version   = $script:Version
-
-            ListeningPorts = @(
-                Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | ForEach-Object {
-                    @{ Port = $_.LocalPort; Address = $_.LocalAddress; PID = $_.OwningProcess }
-                }
-            )
-
-            Services = @(
-                Get-CimInstance Win32_Service -ErrorAction SilentlyContinue | ForEach-Object {
-                    @{ Name = $_.Name; Path = $_.PathName; Account = $_.StartName; StartMode = $_.StartMode }
-                }
-            )
-
-            RunKeys = @(
-                Get-RunKeyEntry | ForEach-Object { @{ Key = $_.Key; Name = $_.Name; Value = $_.Value } }
-            )
-
-            LocalAccounts = @(
-                Get-LocalUser -ErrorAction SilentlyContinue | ForEach-Object {
-                    @{ Name = $_.Name; Enabled = $_.Enabled; SID = $_.SID.Value }
-                }
-            )
-
-            ScheduledTasks = @(
-                Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.State -ne "Disabled" } | ForEach-Object {
-                    $actions = $_.Actions | ForEach-Object { @{ Execute = $_.Execute; Arguments = $_.Arguments } }
-                    @{ Name = $_.TaskName; Path = $_.TaskPath; Actions = $actions }
-                }
-            )
-
-            DefenderExclusions = @{
-                Paths      = @(Select-MpExclusion @(try { (Get-MpPreference -ErrorAction SilentlyContinue).ExclusionPath } catch { @() }))
-                Processes  = @(Select-MpExclusion @(try { (Get-MpPreference -ErrorAction SilentlyContinue).ExclusionProcess } catch { @() }))
-                Extensions = @(Select-MpExclusion @(try { (Get-MpPreference -ErrorAction SilentlyContinue).ExclusionExtension } catch { @() }))
-            }
-
-            AdminGroupMembers = @(Get-BaselineAdminMember)
-            StartupItems      = @(Get-BaselineStartupItem)
-            RootCertificates  = @(Get-BaselineRootCertificate)
-            IfeoDebuggers     = @(Get-BaselineIfeoDebugger)
-            WmiSubscriptions  = @(Get-BaselineWmiSubscription)
         }
+        # Same collection as Compare-Baseline uses, so export and compare cannot drift apart
+        $snapshot = Get-BaselineSnapshot
+        foreach ($k in $snapshot.Keys) { $baseline[$k] = $snapshot[$k] }
 
         Write-OutputFile -Path $FilePath -Content ($baseline | ConvertTo-Json -Depth 5)
         Write-Status "Baseline snapshot saved to: $FilePath"
@@ -1637,8 +1645,8 @@ function Compare-Baseline {
 
         Write-Status "Baseline: $baselineWhen$baselineAge$(if ($old.Verdict) { ", created on a scan rated $($old.Verdict)" })" -Color $(if ($old.Verdict -and $old.Verdict -ne "CLEAN") { "Yellow" } else { "Gray" })
 
-        $currentPorts = Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
-            ForEach-Object { $_.LocalPort } | Sort-Object -Unique
+        $current = Get-BaselineSnapshot
+        $currentPorts = @($current.ListeningPorts | ForEach-Object { $_.Port }) | Sort-Object -Unique
         $oldPorts = $old.ListeningPorts | ForEach-Object { $_.Port } | Sort-Object -Unique
         $newPorts = $currentPorts | Where-Object { $_ -notin $oldPorts -and $_ -lt 49152 }  # skip ephemeral range
         foreach ($port in $newPorts) {
@@ -1652,23 +1660,21 @@ function Compare-Baseline {
         }
 
         $oldSvcNames = $old.Services | ForEach-Object { $_.Name }
-        $currentSvcs = Get-CimInstance Win32_Service -ErrorAction SilentlyContinue
-        foreach ($svc in $currentSvcs) {
+        foreach ($svc in @($current.Services)) {
             if ($svc.Name -match '_[0-9a-f]{5,}$') { continue }  # skip per-user session service instances (e.g. AarSvc_ddff8)
             if ($svc.Name -notin $oldSvcNames) {
                 Add-Finding -Severity "WARNING" -Category "Baseline" `
                     -RuleId "AIH-BASE-NEW-SERVICE" -Key "$($svc.Name)" `
                     -Title "New Service: $($svc.Name)" `
-                    -Description "Service '$($svc.DisplayName)' ($($svc.Name)) was not present in the baseline. Path: '$($svc.PathName)'." `
+                    -Description "Service '$($svc.DisplayName)' ($($svc.Name)) was not present in the baseline. Path: '$($svc.Path)'." `
                     -Remediation "Verify this service is legitimate: Get-Service '$($svc.Name)' | Format-List *" `
-                    -Details @{ Name = $svc.Name; Path = $svc.PathName; Account = $svc.StartName; BaselineDate = $old.Timestamp } `
+                    -Details @{ Name = $svc.Name; Path = $svc.Path; Account = $svc.Account; BaselineDate = $old.Timestamp } `
                     -MITRE @("T1543.003")
             }
         }
 
         $oldAccounts = $old.LocalAccounts | ForEach-Object { $_.Name }
-        $currentAccounts = Get-LocalUser -ErrorAction SilentlyContinue
-        foreach ($acct in $currentAccounts) {
+        foreach ($acct in @($current.LocalAccounts)) {
             if ($acct.Name -notin $oldAccounts) {
                 Add-Finding -Severity "CRITICAL" -Category "Baseline" `
                     -RuleId "AIH-BASE-NEW-ACCOUNT" -Key "$($acct.Name)" `
@@ -1681,7 +1687,7 @@ function Compare-Baseline {
         }
 
         $oldRunEntries = $old.RunKeys | ForEach-Object { "$($_.Key)\$($_.Name)" }
-        foreach ($run in @(Get-RunKeyEntry)) {
+        foreach ($run in @($current.RunKeys)) {
             if ("$($run.Key)\$($run.Name)" -notin $oldRunEntries) {
                 Add-Finding -Severity "WARNING" -Category "Baseline" `
                     -RuleId "AIH-BASE-NEW-AUTORUN" -Key "$($run.Key)\$($run.Name)" `
@@ -1699,25 +1705,24 @@ function Compare-Baseline {
             foreach ($t in @($old.ScheduledTasks)) {
                 if ($t) { $oldTasks["$($t.Path)$($t.Name)"] = Get-TaskActionSignature $t.Actions }
             }
-            $currentTasks = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.State -ne "Disabled" })
-            foreach ($task in $currentTasks) {
-                $taskKey = "$($task.TaskPath)$($task.TaskName)"
+            foreach ($task in @($current.ScheduledTasks)) {
+                $taskKey = "$($task.Path)$($task.Name)"
                 $signature = Get-TaskActionSignature $task.Actions
                 if (-not $oldTasks.ContainsKey($taskKey)) {
                     Add-Finding -Severity "WARNING" -Category "Baseline" `
                         -RuleId "AIH-BASE-NEW-TASK" -Key "$taskKey" `
                         -Title "New Scheduled Task: $taskKey" `
                         -Description "Scheduled task '$taskKey' was not present in the baseline from $baselineWhen. Actions: '$signature'." `
-                        -Remediation "If unexpected, disable it: Disable-ScheduledTask -TaskName '$($task.TaskName)' -TaskPath '$($task.TaskPath)'" `
-                        -Details @{ TaskName = $task.TaskName; TaskPath = $task.TaskPath; Actions = $signature; BaselineDate = $old.Timestamp } `
+                        -Remediation "If unexpected, disable it: Disable-ScheduledTask -TaskName '$($task.Name)' -TaskPath '$($task.Path)'" `
+                        -Details @{ TaskName = $task.Name; TaskPath = $task.Path; Actions = $signature; BaselineDate = $old.Timestamp } `
                         -MITRE @("T1053.005")
                 } elseif ($oldTasks[$taskKey] -ne $signature) {
                     Add-Finding -Severity "WARNING" -Category "Baseline" `
                         -RuleId "AIH-BASE-TASK-ACTION-CHANGED" -Key "$taskKey" `
                         -Title "Scheduled Task Action Changed: $taskKey" `
                         -Description "The actions of scheduled task '$taskKey' changed since the baseline from $baselineWhen. Before: '$($oldTasks[$taskKey])'. Now: '$signature'." `
-                        -Remediation "Verify the new action is legitimate. If not, disable the task: Disable-ScheduledTask -TaskName '$($task.TaskName)' -TaskPath '$($task.TaskPath)'" `
-                        -Details @{ TaskName = $task.TaskName; TaskPath = $task.TaskPath; OldActions = $oldTasks[$taskKey]; NewActions = $signature; BaselineDate = $old.Timestamp } `
+                        -Remediation "Verify the new action is legitimate. If not, disable the task: Disable-ScheduledTask -TaskName '$($task.Name)' -TaskPath '$($task.Path)'" `
+                        -Details @{ TaskName = $task.Name; TaskPath = $task.Path; OldActions = $oldTasks[$taskKey]; NewActions = $signature; BaselineDate = $old.Timestamp } `
                         -MITRE @("T1053.005")
                 }
             }
@@ -1725,13 +1730,12 @@ function Compare-Baseline {
 
         # Defender exclusions (skipped for older baselines without the key)
         if ($old.PSObject.Properties['DefenderExclusions'] -and $old.DefenderExclusions) {
-            $prefs = $null
-            try { $prefs = Get-MpPreference -ErrorAction SilentlyContinue } catch { Write-Verbose "Get-MpPreference failed: $_" }
+            $prefs = $current.DefenderExclusions
             if ($prefs) {
                 $exclusionTypes = @(
-                    @{ Type = "Path";      Old = $old.DefenderExclusions.Paths;      Current = $prefs.ExclusionPath;      Param = "ExclusionPath" }
-                    @{ Type = "Process";   Old = $old.DefenderExclusions.Processes;  Current = $prefs.ExclusionProcess;   Param = "ExclusionProcess" }
-                    @{ Type = "Extension"; Old = $old.DefenderExclusions.Extensions; Current = $prefs.ExclusionExtension; Param = "ExclusionExtension" }
+                    @{ Type = "Path";      Old = $old.DefenderExclusions.Paths;      Current = $prefs.Paths;      Param = "ExclusionPath" }
+                    @{ Type = "Process";   Old = $old.DefenderExclusions.Processes;  Current = $prefs.Processes;  Param = "ExclusionProcess" }
+                    @{ Type = "Extension"; Old = $old.DefenderExclusions.Extensions; Current = $prefs.Extensions; Param = "ExclusionExtension" }
                 )
                 foreach ($et in $exclusionTypes) {
                     $oldValues = @(Select-MpExclusion $et.Old)
@@ -1752,21 +1756,21 @@ function Compare-Baseline {
 
         # Items added to the baseline later: compared only when the baseline has them, so older baselines keep working
         $extraSets = @(
-            @{ Prop = "AdminGroupMembers"; Get = { Get-BaselineAdminMember }; RuleId = "AIH-BASE-NEW-ADMIN"; Severity = "CRITICAL"; MITRE = "T1098"
+            @{ Prop = "AdminGroupMembers"; RuleId = "AIH-BASE-NEW-ADMIN"; Severity = "CRITICAL"; MITRE = "T1098"
                Title = "New Administrators Member: {0}"; What = "Account '{0}' was added to the local Administrators group after the baseline"; Fix = "If unexpected, remove it: Remove-LocalGroupMember -SID 'S-1-5-32-544' -Member '{0}'" }
-            @{ Prop = "StartupItems"; Get = { Get-BaselineStartupItem }; RuleId = "AIH-BASE-NEW-STARTUP-ITEM"; Severity = "WARNING"; MITRE = "T1547.001"
+            @{ Prop = "StartupItems"; RuleId = "AIH-BASE-NEW-STARTUP-ITEM"; Severity = "WARNING"; MITRE = "T1547.001"
                Title = "New Startup Folder Item: {0}"; What = "'{0}' was added to a Startup folder after the baseline"; Fix = "If unexpected, delete the file: Remove-Item -LiteralPath '{0}'" }
-            @{ Prop = "RootCertificates"; Get = { Get-BaselineRootCertificate }; RuleId = "AIH-BASE-NEW-ROOT-CERT"; Severity = "WARNING"; MITRE = "T1553.004"
+            @{ Prop = "RootCertificates"; RuleId = "AIH-BASE-NEW-ROOT-CERT"; Severity = "WARNING"; MITRE = "T1553.004"
                Title = "New Trusted Root Certificate: {0}"; What = "Root certificate {0} was added to the machine's trusted root store after the baseline (Windows also adds public roots automatically when it first meets them; check the issuer)"; Fix = "Inspect it: Get-ChildItem Cert:\LocalMachine\Root | Where-Object Thumbprint -eq '{0}' | Format-List *" }
-            @{ Prop = "IfeoDebuggers"; Get = { Get-BaselineIfeoDebugger }; RuleId = "AIH-BASE-NEW-IFEO-DEBUGGER"; Severity = "CRITICAL"; MITRE = "T1546.012"
+            @{ Prop = "IfeoDebuggers"; RuleId = "AIH-BASE-NEW-IFEO-DEBUGGER"; Severity = "CRITICAL"; MITRE = "T1546.012"
                Title = "New IFEO Debugger: {0}"; What = "An Image File Execution Options debugger was set after the baseline: {0}"; Fix = "Review HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options" }
-            @{ Prop = "WmiSubscriptions"; Get = { Get-BaselineWmiSubscription }; RuleId = "AIH-BASE-NEW-WMI-SUBSCRIPTION"; Severity = "WARNING"; MITRE = "T1546.003"
+            @{ Prop = "WmiSubscriptions"; RuleId = "AIH-BASE-NEW-WMI-SUBSCRIPTION"; Severity = "WARNING"; MITRE = "T1546.003"
                Title = "New WMI Event Subscription: {0}"; What = "WMI filter-to-consumer binding {0} was created after the baseline"; Fix = "Review it: Get-CimInstance -Namespace root\subscription -ClassName __FilterToConsumerBinding" }
         )
         foreach ($set in $extraSets) {
             if (-not $old.PSObject.Properties[$set.Prop]) { continue }
             $known = @($old.($set.Prop) | ForEach-Object { "$_".ToLowerInvariant() })
-            foreach ($item in @(& $set.Get)) {
+            foreach ($item in @($current.($set.Prop))) {
                 if ("$item".ToLowerInvariant() -in $known) { continue }
                 switch ($set.RuleId) {
                     "AIH-BASE-NEW-ADMIN" { Add-Finding -Severity "CRITICAL" -Category "Baseline" -RuleId "AIH-BASE-NEW-ADMIN" -Key "$item" -Title ($set.Title -f $item) -Description (($set.What -f $item) + " from $baselineWhen.") -Remediation ($set.Fix -f $item) -MITRE @($set.MITRE) }
