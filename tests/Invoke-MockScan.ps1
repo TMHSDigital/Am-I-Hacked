@@ -833,6 +833,44 @@ try {
     $script:Findings = [System.Collections.ArrayList]::new()
     $legacyOut = Compare-Baseline -BaselinePath $legacyBaseline *>&1 | Out-String
     Assert-True ($legacyOut -notmatch "Could not compare baseline" -and @($script:Findings | Where-Object { $_.Title -like "New Scheduled Task*" }).Count -eq 0) "Baseline without task/exclusion keys still loads"
+
+    Write-TestHeader "Baseline Ports, Services, Accounts And Run Keys"
+    # One mocked system state, exported and then compared after changes
+    $script:MockState = @{
+        Ports    = @(135, 445, 50001)
+        Services = @("KnownSvc")
+        Users    = @("alice")
+        Run      = @{ "OneDrive" = "C:\OneDrive.exe" }
+    }
+    function Get-NetTCPConnection { [CmdletBinding()] param([string]$State) foreach ($p in $script:MockState.Ports) { [PSCustomObject]@{ LocalPort = $p; LocalAddress = "0.0.0.0"; OwningProcess = 4 } } }
+    function Get-CimInstance { [CmdletBinding()] param([Parameter(Position = 0)][string]$ClassName) if ($ClassName -eq "Win32_Service") { foreach ($n in $script:MockState.Services) { [PSCustomObject]@{ Name = $n; DisplayName = $n; PathName = "C:\svc\$n.exe"; StartName = "LocalSystem"; StartMode = "Auto" } } } }
+    function Get-LocalUser { [CmdletBinding()] param() foreach ($n in $script:MockState.Users) { [PSCustomObject]@{ Name = $n; Enabled = $true; SID = "S-1-5-21-1-2-3-1001" } } }
+    function Get-ItemProperty {
+        [CmdletBinding()] param([Parameter(Position = 0)][string]$Path, [string]$Name)
+        if ($Path -ne "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run") { return }
+        $o = [PSCustomObject]@{ PSPath = "mock" }
+        foreach ($k in $script:MockState.Run.Keys) { $o | Add-Member -NotePropertyName $k -NotePropertyValue $script:MockState.Run[$k] }
+        $o
+    }
+    $stateBaseline = Join-Path $testTempDir "state_baseline.json"
+    [void](Export-Baseline -FilePath $stateBaseline *> $null)
+    $script:Findings = [System.Collections.ArrayList]::new()
+    Compare-Baseline -BaselinePath $stateBaseline *> $null
+    $unchanged = @($script:Findings | Where-Object { $_.RuleId -in @("AIH-BASE-NEW-PORT", "AIH-BASE-NEW-SERVICE", "AIH-BASE-NEW-ACCOUNT", "AIH-BASE-NEW-AUTORUN") })
+    Assert-True ($unchanged.Count -eq 0) "Comparing an unchanged system with its own baseline reports nothing" (($unchanged | ForEach-Object Title) -join ", ")
+    $script:MockState.Ports += @(4444, 60000)
+    $script:MockState.Services += "EvilSvc"
+    $script:MockState.Users += "backdoor"
+    $script:MockState.Run["Updater"] = "C:\Users\Public\u.exe"
+    $script:Findings = [System.Collections.ArrayList]::new()
+    Compare-Baseline -BaselinePath $stateBaseline *> $null
+    $byRule = { param($r) @($script:Findings | Where-Object { $_.RuleId -eq $r }) }
+    $baseOk = ((& $byRule "AIH-BASE-NEW-PORT").Key -join ",") -eq "4444" -and
+              ((& $byRule "AIH-BASE-NEW-SERVICE").Key -join ",") -eq "EvilSvc" -and
+              ((& $byRule "AIH-BASE-NEW-ACCOUNT").Key -join ",") -eq "backdoor" -and (& $byRule "AIH-BASE-NEW-ACCOUNT")[0].Severity -eq "CRITICAL" -and
+              ((& $byRule "AIH-BASE-NEW-AUTORUN").Key -join ",") -eq "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run\Updater"
+    Assert-True $baseOk "New port (not ephemeral), service, account (CRITICAL) and Run value are each reported once; known ones are not" (($script:Findings | Where-Object { $_.RuleId -like "AIH-BASE-NEW-*" } | ForEach-Object { "$($_.RuleId)=$($_.Key)" }) -join ", ")
+    Remove-Item Function:\Get-NetTCPConnection, Function:\Get-CimInstance, Function:\Get-LocalUser, Function:\Get-ItemProperty
     Remove-Item Function:\Get-ScheduledTask, Function:\Get-MpPreference
 
     Write-TestHeader "Baseline Integrity"
