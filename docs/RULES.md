@@ -83,6 +83,7 @@ This file is checked by `tests/Invoke-MockScan.ps1`: every rule ID in the code m
 | `AIH-FS-MODIFIED-SYSTEM-EXE` | CRITICAL | Modified Unsigned System Exe: … | file path |
 | `AIH-FS-MODIFIED-SYSTEM-DLL` | WARNING | Modified Unsigned System DLL: … | file path |
 | `AIH-FS-TEMP-FILE` | varies | Suspicious File in Temp: … | file path |
+| `AIH-FS-TEMP-SCAN-LIMIT` | INFO | Temp Scan Stopped at … Files | temp folders |
 | `AIH-FS-SIGNED-APP-FILES-SKIPPED` | INFO | Signed Files in App Directories: … skipped | — |
 | `AIH-FS-VT-SKIPPED-OFFLINE` | INFO | VirusTotal Check Skipped (Offline Mode) | — |
 | `AIH-FS-VT-SKIPPED-NO-KEY` | INFO | VirusTotal Check Skipped (No API Key) | — |

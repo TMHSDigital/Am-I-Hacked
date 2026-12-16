@@ -118,12 +118,16 @@ function Test-TempFile {
     }
 
     $suspiciousFiles = [System.Collections.ArrayList]::new()
+    $tempLimitHit = @()
     $vtCandidates = [System.Collections.ArrayList]::new()
     $skippedSigned = [System.Collections.ArrayList]::new()
 
     foreach ($dir in $tempDirs) {
         try {
-            $files = Get-ChildItem $dir -Recurse -Depth 2 -File -ErrorAction SilentlyContinue |
+            # Whole tree, bounded by the number of files looked at rather than by depth
+            $enumerated = @(Get-ChildItem $dir -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First $script:TempScanFileLimit)
+            if ($enumerated.Count -ge $script:TempScanFileLimit) { $tempLimitHit += $dir }
+            $files = $enumerated |
                 Where-Object {
                     $ext = $_.Extension.ToLowerInvariant()
                     $ext -in $suspiciousExtensions
@@ -241,6 +245,12 @@ function Test-TempFile {
             -Title "VirusTotal Check Skipped (No API Key)" `
             -Description "Found $($vtCandidates.Count) unsigned executables in temp directories but no VirusTotal API key is configured." `
             -Remediation "Get a free API key at https://www.virustotal.com/ and add it to config.json as 'VirusTotalAPIKey'."
+    }
+    if ($tempLimitHit.Count -gt 0) {
+        Add-Finding -Severity "INFO" -Category "FileSystem" -RuleId "AIH-FS-TEMP-SCAN-LIMIT" -Key "$($tempLimitHit -join ';')" `
+            -Title "Temp Scan Stopped at $($script:TempScanFileLimit) Files" `
+            -Description "Temp folders with more than $($script:TempScanFileLimit) files were only partly scanned: $($tempLimitHit -join ', '). Files beyond the limit were not checked." `
+            -Remediation "Clean up the temp folders (for example with Disk Cleanup) and scan again."
     }
 }
 
@@ -541,6 +551,7 @@ function Test-ComHijacking {
                 if (-not $inproc) { continue }
                 $dllPath = $inproc.'(default)'
                 if (-not $dllPath) { continue }
+                $dllPath = [Environment]::ExpandEnvironmentVariables("$dllPath".Trim().Trim('"'))
 
                 if (-not [System.IO.Path]::IsPathRooted($dllPath)) {
                     $dllName = [System.IO.Path]::GetFileName($dllPath)
@@ -558,7 +569,12 @@ function Test-ComHijacking {
                     }
                 }
 
-                if ($dllPath -notmatch "^$([regex]::Escape($env:SystemRoot))\\" -and $dllPath -notmatch "^$([regex]::Escape($env:SystemDrive))\\Program Files") {
+                # Normalise first ("..", environment variables), then exempt only the admin-only system DLL folders;
+                # everything else, Program Files and other Windows subfolders included, must carry a valid signature
+                try { $dllPath = [System.IO.Path]::GetFullPath($dllPath) } catch { Write-Verbose "Unusual COM path '$dllPath': $_" }
+                $systemDllDirs = @((Join-Path $env:SystemRoot "System32") + "\", (Join-Path $env:SystemRoot "SysWOW64") + "\")
+                $inSystemDir = @($systemDllDirs | Where-Object { $dllPath.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) -and $dllPath.Substring($_.Length) -notmatch '\\' }).Count -gt 0
+                if (-not $inSystemDir) {
                     if (-not (Test-Path $dllPath)) { continue }  # stale registration — file gone, can't be exploited
                     $comSig = Get-FileSignature -FilePath $dllPath
                     if ($comSig -and ($comSig.Status -eq "Valid" -or (Test-SignatureUnknown $comSig))) { continue }
@@ -678,14 +694,15 @@ function Test-ScheduledTask {
         $tasks = Get-ScheduledTask -ErrorAction SilentlyContinue |
             Where-Object { $_.State -ne "Disabled" }
 
-        $knownLegitTaskPaths = @(
-            "*\OneDrive\*\OneDriveLauncher.exe*",
-            "*\OneDrive*\OneDriveStandaloneUpdater.exe*",
-            "*\Opera\autoupdate\opera_autoupdate.exe*",
-            "*\Zoom\bin\Zoom.exe*",
-            "*\Discord\Update.exe*",
-            "*\Teams\*\Teams.exe*",
-            "*\Update.exe*--processStart*"
+        # Known updaters, matched on the expanded executable path only (never the arguments), anchored to where
+        # each one installs, and skipped only with a valid signature
+        $knownLegitTaskExes = @(
+            '^[A-Za-z]:\\Users\\[^\\]+\\AppData\\Local\\Microsoft\\OneDrive\\(?:[^\\]+\\)?OneDrive(?:Launcher|StandaloneUpdater)\.exe$',
+            '^[A-Za-z]:\\Program Files(?: \(x86\))?\\Microsoft OneDrive\\(?:[^\\]+\\)?OneDrive(?:Launcher|StandaloneUpdater)\.exe$',
+            '^[A-Za-z]:\\Users\\[^\\]+\\AppData\\Local\\Programs\\Opera\\(?:[^\\]+\\)?opera_autoupdate\.exe$',
+            '^[A-Za-z]:\\Users\\[^\\]+\\AppData\\Roaming\\Zoom\\bin\\Zoom\.exe$',
+            '^[A-Za-z]:\\Users\\[^\\]+\\AppData\\Local\\Microsoft\\Teams\\(?:[^\\]+\\)?Teams\.exe$',
+            '^[A-Za-z]:\\Users\\[^\\]+\\AppData\\Local\\(?!Temp\\)[^\\]+\\Update\.exe$'
         )
 
         foreach ($task in $tasks) {
@@ -699,14 +716,12 @@ function Test-ScheduledTask {
                     $suspicious = $false
                     $severity = "INFO"
 
-                    # Known-legitimate updater paths
-                    $isKnownLegit = $false
-                    foreach ($pattern in $knownLegitTaskPaths) {
-                        if ($execute -like $pattern -or "$execute $taskArgs" -like $pattern) {
-                            $isKnownLegit = $true; break
-                        }
+                    # Known-legitimate updaters: executable path only, then a valid signature
+                    $exePath = [Environment]::ExpandEnvironmentVariables("$execute").Trim().Trim('"')
+                    if (@($knownLegitTaskExes | Where-Object { $exePath -match $_ }).Count -gt 0) {
+                        $exeSig = Get-FileSignature -FilePath $exePath
+                        if ($exeSig -and $exeSig.Status -eq "Valid") { continue }
                     }
-                    if ($isKnownLegit) { continue }
 
                     $risk = Get-CommandLineRisk -CommandLine "$execute $taskArgs" -Context Task
                     $suspicious = $risk.Suspicious
@@ -746,11 +761,12 @@ function Test-GhostScheduledTask {
     try {
         $taskCachePath = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache\Tree"
         if (Test-Path $taskCachePath) {
-            $apiTaskNames = @()
+            # Full task paths (folder + name): a task hidden from the API must not hide behind a visible task's name
+            $apiTaskPaths = @{}
             try {
-                $apiTaskNames = Get-ScheduledTask -ErrorAction SilentlyContinue | ForEach-Object { $_.TaskName }
+                Get-ScheduledTask -ErrorAction Stop | ForEach-Object { $apiTaskPaths["$($_.TaskPath)$($_.TaskName)".ToLowerInvariant()] = $true }
             } catch {
-                Write-Verbose "Could not enumerate scheduled tasks via API: $_"
+                Add-CheckError -Module "FileSystem" -Check "Hidden scheduled tasks" -Reason "Get-ScheduledTask failed, so tasks hidden from it cannot be found: $_"
             }
 
             function Walk-TaskCache {
@@ -778,7 +794,7 @@ function Test-GhostScheduledTask {
                                 -MITRE @("T1053.005","T1564.004")
                         }
 
-                        if ($taskName -notin $apiTaskNames -and $fullTaskPath -notmatch '^\\Microsoft\\Windows\\') {
+                        if ($apiTaskPaths.Count -gt 0 -and -not $apiTaskPaths.ContainsKey($fullTaskPath.ToLowerInvariant())) {
                             Add-Finding -Severity "WARNING" -Category "FileSystem" `
                                 -RuleId "AIH-FS-HIDDEN-TASK" -Key "$fullTaskPath" `
                                 -Title "Task Not Visible to API: $fullTaskPath" `

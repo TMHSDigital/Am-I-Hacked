@@ -917,6 +917,43 @@ try {
     $profHits = @($script:Findings | Where-Object { $_.RuleId -eq "AIH-DE-PS-PROFILE" -and "$($_.Key)" -like "$profDir*" })
     Assert-True ($profHits.Count -eq 1 -and $profHits[0].Key -eq $badProfile) "An injected download cradle in a profile is reported; a prompt-tool init line is not" (($profHits | ForEach-Object Key) -join ", ")
 
+    Write-TestHeader "Known Updater Tasks"
+    $script:MockTasks = @(
+        [PSCustomObject]@{ TaskName = "discord"; TaskPath = "\"; State = "Ready"; Principal = [PSCustomObject]@{ UserId = "u" }; Actions = @([PSCustomObject]@{ Execute = "C:\Users\u\AppData\Local\Discord\Update.exe"; Arguments = "--processStart Discord.exe" }) }
+        [PSCustomObject]@{ TaskName = "argname"; TaskPath = "\"; State = "Ready"; Principal = [PSCustomObject]@{ UserId = "u" }; Actions = @([PSCustomObject]@{ Execute = "C:\Users\u\AppData\Local\Temp\a.exe"; Arguments = "C:\x\Discord\Update.exe" }) }
+        [PSCustomObject]@{ TaskName = "tempupdater"; TaskPath = "\"; State = "Ready"; Principal = [PSCustomObject]@{ UserId = "u" }; Actions = @([PSCustomObject]@{ Execute = "C:\Users\u\AppData\Local\Temp\Update.exe"; Arguments = "--processStart a.exe" }) }
+    )
+    function Get-ScheduledTask { [CmdletBinding()] param() $script:MockTasks }
+    function Get-FileSignature { param([string]$FilePath) [PSCustomObject]@{ Status = "Valid"; SignerCertificate = $null } }
+    $script:Findings = [System.Collections.ArrayList]::new()
+    try { Test-ScheduledTask *> $null } finally { Remove-Item Function:\Get-ScheduledTask, Function:\Get-FileSignature }
+    $taskKeys = @($script:Findings | Where-Object { $_.RuleId -eq "AIH-FS-SCHEDULED-TASK" } | ForEach-Object Key)
+    Assert-True ($taskKeys -notcontains "\discord" -and $taskKeys -contains "\argname" -and $taskKeys -contains "\tempupdater") "Signed updaters in their install folder are skipped; the allow-list looks only at the executable path, and not in temp folders" ($taskKeys -join ", ")
+
+    Write-TestHeader "COM Server Paths"
+    $script:ComSigCalls = 0
+    function Get-ChildItem { [CmdletBinding()] param([Parameter(Position = 0)]$Path) if ("$Path" -like "HKCU:*CLSID") { [PSCustomObject]@{ PSPath = "mock:clsid"; PSChildName = "{00000000-AAAA-0000-0000-000000000001}" } } }
+    function Get-ItemProperty { [CmdletBinding()] param([Parameter(Position = 0)]$Path) if ("$Path" -like "mock:clsid*") { [PSCustomObject]@{ "(default)" = "%SystemRoot%\System32\..\Tasks\x.dll" } } }
+    function Test-Path { param([Parameter(Position = 0)]$Path) $true }
+    function Get-FileSignature { param([string]$FilePath) $script:ComSigCalls++; [PSCustomObject]@{ Status = "NotSigned"; SignerCertificate = $null } }
+    $script:Findings = [System.Collections.ArrayList]::new()
+    try { Test-ComHijacking *> $null } finally { Remove-Item Function:\Get-ChildItem, Function:\Get-ItemProperty, Function:\Test-Path, Function:\Get-FileSignature }
+    $comHits = @($script:Findings | Where-Object { $_.RuleId -eq "AIH-FS-COM-HIJACK" })
+    Assert-True ($comHits.Count -eq 1 -and $script:ComSigCalls -eq 1 -and $comHits[0].Description -match [regex]::Escape((Join-Path $env:SystemRoot "Tasks\x.dll"))) "A user COM server path is normalised and signature-checked unless it is directly in System32 or SysWOW64"
+
+    Write-TestHeader "Temp Scan Depth"
+    $deepRoot = Join-Path $testTempDir "deep local"
+    $deepDir = Join-Path $deepRoot "Temp\a\b\c\d"
+    New-Item -ItemType Directory -Path $deepDir -Force | Out-Null
+    Set-Content (Join-Path $deepDir "nested.ps1") "Write-Output 1"
+    $savedTemp = $env:TEMP; $savedLocal = $env:LOCALAPPDATA
+    try {
+        $env:TEMP = Join-Path $deepRoot "Temp"; $env:LOCALAPPDATA = $deepRoot
+        $script:Findings = [System.Collections.ArrayList]::new()
+        Test-TempFile *> $null
+    } finally { $env:TEMP = $savedTemp; $env:LOCALAPPDATA = $savedLocal }
+    Assert-True (@($script:Findings | Where-Object { "$($_.Key)" -like "*nested.ps1" }).Count -eq 1) "Temp files are found however deep they are nested"
+
     Write-TestHeader "Windows On Another Drive"
     function Get-ItemProperty {
         param([Parameter(Position = 0)][string]$Path, [string]$Name)
@@ -1101,7 +1138,12 @@ try {
         @("C:\Users\u\AppData\Roaming\x\x.exe", "Task", "WARNING"),
         @("cmd /c ec^ho hi", "Autorun", "WARNING"),
         @("%windir%\system32\sc.exe start w32time", "Task", "INFO"),
-        @("C:\Program Files\App\app.exe --minimized", "Autorun", "INFO")
+        @("C:\Program Files\App\app.exe --minimized", "Autorun", "INFO"),
+        @("powershell.exe -ec AAAA", "Task", "CRITICAL"),
+        @("powershell /EncodedCommand AAAA", "Autorun", "CRITICAL"),
+        @("pwsh.exe -w hidden -c Get-Date", "Task", "CRITICAL"),
+        @("powershell -WindowStyle h -File x.ps1", "Autorun", "CRITICAL"),
+        @("powershell.exe -ExecutionPolicy RemoteSigned -File C:\Scripts\backup.ps1", "Task", "INFO")
     )
     $clWrong = @($clCases | Where-Object { (Get-CommandLineRisk -CommandLine $_[0] -Context $_[1]).Severity -ne $_[2] } | ForEach-Object { "$($_[1]) '$($_[0])' -> $((Get-CommandLineRisk -CommandLine $_[0] -Context $_[1]).Severity)" })
     Assert-True ($clWrong.Count -eq 0) "Autorun and task command lines are classified by one shared rule table" ($clWrong -join " | ")

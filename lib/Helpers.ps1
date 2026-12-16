@@ -53,12 +53,17 @@ function Get-RunKeyEntry {
     }
 }
 
+# Files examined per temp folder: the scan walks the whole tree, so it is bounded by count instead of depth
+$script:TempScanFileLimit = 50000
+
 # Suspicious command-line shapes shared by the autorun and scheduled-task checks.
 # Contexts: where a rule applies ("Autorun", "Task"). Some shapes are normal in one place and not the other:
 # apps legitimately autorun from AppData, and task actions routinely use %windir%-style variables.
 $script:CommandLineRules = @(
     @{ Pattern = '\\Temp\\';                                    Severity = "CRITICAL"; Reason = "Runs from a temp folder";              Contexts = @("Autorun", "Task") }
-    @{ Pattern = 'powershell.*-enc|powershell.*-e |-WindowStyle\s+Hidden'; Severity = "CRITICAL"; Reason = "Encoded or hidden PowerShell"; Contexts = @("Autorun", "Task") }
+    # Any unambiguous prefix of -EncodedCommand (-e, -ec, -enc, ...) and of -WindowStyle Hidden, with -, / or a dash, for powershell and pwsh
+    @{ Pattern = '(?:powershell|pwsh)(?:\.exe)?\b.*?\s[-/\u2013\u2014](?:ec|e(?:n(?:c(?:o(?:d(?:e(?:d(?:c(?:o(?:m(?:m(?:a(?:n(?:d)?)?)?)?)?)?)?)?)?)?)?)?)?)(?=[\s:])'; Severity = "CRITICAL"; Reason = "Encoded PowerShell"; Contexts = @("Autorun", "Task") }
+    @{ Pattern = '(?:^|\s)[-/\u2013\u2014]w(?:i(?:n(?:d(?:o(?:w(?:s(?:t(?:y(?:l(?:e)?)?)?)?)?)?)?)?)?)?[\s:]+[\x22\x27]?h(?:i(?:d(?:d(?:e(?:n)?)?)?)?)?\b'; Severity = "CRITICAL"; Reason = "Hidden-window launch"; Contexts = @("Autorun", "Task") }
     @{ Pattern = 'mshta|wscript|cscript|regsvr32|rundll32.*javascript|certutil|bitsadmin'; Severity = "WARNING"; Reason = "Script host or LOLBin"; Contexts = @("Autorun", "Task") }
     @{ Pattern = '\\AppData\\';                                 Severity = "WARNING";  Reason = "Runs from AppData";                    Contexts = @("Task") }
     @{ Pattern = '\^|`|%[a-z]';                                   Severity = "WARNING";  Reason = "Possible command-line obfuscation";    Contexts = @("Autorun") }
