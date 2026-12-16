@@ -852,6 +852,18 @@ function Test-GhostScheduledTask {
     }
 }
 
+function Get-UrlIpHost {
+    <# The host of a URL when it is an IPv4 or IPv6 literal (http://1.2.3.4/x, http://[::1]/), else $null. #>
+    param([string]$Url)
+    if (-not $Url) { return $null }
+    $uri = $null
+    if (-not [uri]::TryCreate($Url, [UriKind]::Absolute, [ref]$uri)) { return $null }
+    $hostName = $uri.Host.Trim('[', ']')
+    $ip = $null
+    if ($uri.HostNameType -in @([UriHostNameType]::IPv4, [UriHostNameType]::IPv6) -and [ipaddress]::TryParse($hostName, [ref]$ip)) { return $ip.ToString() }
+    return $null
+}
+
 function Test-BitsJob {
     # ── 12. BITS Job Abuse ───────────────────────────────────────────────
 
@@ -882,7 +894,7 @@ function Test-BitsJob {
                     $reasons += "Non-standard URL"
                 }
 
-                if ($url -match "^\d+\.\d+\.\d+\.\d+") {
+                if (Get-UrlIpHost $url) {
                     $suspicious = $true
                     $severity = "CRITICAL"
                     $reasons += "Raw IP target"

@@ -458,6 +458,17 @@ try {
     foreach ($fsCheck in $fsChecks) { Remove-Item "Function:\$fsCheck" -ErrorAction SilentlyContinue }
     . "$repoRoot\modules\Check-FileSystem.ps1"
 
+    Write-TestHeader "BITS URL Host"
+    $ipCases = @(
+        @("http://203.0.113.5/payload.exe", "203.0.113.5"),
+        @("https://[2001:db8::1]:8443/a", "2001:db8::1"),
+        @("https://download.windowsupdate.com/x.cab", $null),
+        @("http://203.0.113.5.example.com/a", $null),
+        @("", $null)
+    )
+    $ipWrong = @($ipCases | Where-Object { (Get-UrlIpHost $_[0]) -ne $_[1] } | ForEach-Object { $_[0] })
+    Assert-True ($ipWrong.Count -eq 0) "BITS raw-IP check recognises IP literal hosts in full URLs" ($ipWrong -join ", ")
+
     Write-TestHeader "Temp Scan Walks Each Folder Once"
     $fakeLocal = Join-Path $testTempDir "fake local appdata"
     $fakeTemp = Join-Path $fakeLocal "Temp"
