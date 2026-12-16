@@ -421,23 +421,12 @@ function Invoke-DefenseEvasionChecks {
         Write-Status "Checking root certificate store for anomalies..."
 
         try {
-            $knownCAs = @(
-                'Microsoft', 'DigiCert', 'GlobalSign', 'Comodo', 'Sectigo', 'VeriSign',
-                'Symantec', 'GeoTrust', 'Thawte', "Let's Encrypt", 'ISRG Root', 'Entrust',
-                'GoDaddy', 'Starfield', 'Amazon', 'Baltimore CyberTrust', 'Cybertrust',
-                'QuoVadis', 'USERTrust', 'AAA Certificate Services', 'AddTrust', 'Certum',
-                'CNNIC', 'D-TRUST', 'eMudhra', 'E-Tugra', 'Hongkong Post', 'SECOM',
-                'SwissSign', 'T-TeleSec', 'TWCA', 'TeliaSonera', 'Actalis', 'Buypass',
-                'Certigna', 'IdenTrust', 'NetLock', 'OISTE', 'WISeKey', 'SSL.com',
-                'Trustwave', 'Staat der Nederlanden', 'Government', 'AC RAIZ', 'ACCVRAIZ',
-                'CFCA', 'XRamp'
-            )
-
             $trustedRoots = Get-TrustedRootThumbprints
             $partOfDomain = $false
             try { $partOfDomain = [bool](Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).PartOfDomain } catch { Write-Verbose "Domain membership unknown: $_" }
             if (-not $trustedRoots.FromCtl) {
-                Write-Status "Microsoft trusted root list (authroot CTL) not cached; falling back to CA name matching." -Color DarkGray
+                # Roots are judged by thumbprint only; a certificate's name is chosen by whoever made it
+                Write-Status "Microsoft trusted root list (authroot CTL) not cached; only the AuthRoot store and built-in roots count as known." -Color DarkGray
             }
 
             # Read the store directly: the Cert: drive is missing when Microsoft.PowerShell.Security fails to load
@@ -477,12 +466,6 @@ function Invoke-DefenseEvasionChecks {
                     continue
                 }
                 $isKnown = $trustedRoots.Thumbprints.ContainsKey($cert.Thumbprint)
-                if (-not $isKnown -and -not $trustedRoots.FromCtl) {
-                    $subjectOrFriendly = if ($cert.Subject) { $cert.Subject } else { $cert.FriendlyName }
-                    foreach ($ca in $knownCAs) {
-                        if ($subjectOrFriendly -like "*$ca*") { $isKnown = $true; break }
-                    }
-                }
                 if (-not $isKnown) {
                     $displayName = Get-CertDisplayName $cert.Subject
                     Add-Finding -Severity "WARNING" -Category "DefenseEvasion" `

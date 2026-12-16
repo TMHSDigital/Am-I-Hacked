@@ -112,11 +112,6 @@ function Test-TempFile {
     # Compared by long path, so an 8.3 TEMP (ADMINI~1) and its long form are walked once
     $tempDirs = @(Get-UniqueDirectory @($env:TEMP, "$env:LOCALAPPDATA\Temp", "$env:SystemRoot\Temp"))
 
-    $trustedAppDirs = @("WindowsApps", "Microsoft\\WindowsApps")
-    if ($script:Config.TrustedAppDirs) {
-        $trustedAppDirs += $script:Config.TrustedAppDirs
-    }
-
     $suspiciousFiles = [System.Collections.ArrayList]::new()
     $tempLimitHit = @()
     $vtCandidates = [System.Collections.ArrayList]::new()
@@ -137,14 +132,7 @@ function Test-TempFile {
                 if ($file.Name -match '^ps-script-[0-9a-f\-]+\.ps1$') { continue }
                 if ($file.Name -match '^remoteIpMoProxy_') { continue }  # PS implicit remoting proxy — scanner artifact
 
-                $inTrustedDir = $false
-                foreach ($pattern in $trustedAppDirs) {
-                    if ($file.FullName -like "*\$pattern\*" -or $file.DirectoryName -like "*\$pattern*") {
-                        $inTrustedDir = $true
-                        break
-                    }
-                }
-
+                # Nothing inside a temp folder is trusted by its folder name
                 $severity = "WARNING"
                 $sig = $null
                 $sigUnknown = $false
@@ -158,25 +146,18 @@ function Test-TempFile {
                     $hasValidSig = $sig -and $sig.Status -eq "Valid"
                     $sigUnknown = Test-SignatureUnknown $sig
 
-                    if ($isTrustedSigner -or ($hasValidSig -and $inTrustedDir)) {
+                    if ($isTrustedSigner) {
                         $skippedSigned.Add($file) | Out-Null
                         continue
                     } elseif ($hasValidSig) {
                         $severity = "INFO"
                     } elseif ($sigUnknown) {
                         $severity = "WARNING"
-                    } elseif ($versionInfo -and (Test-IsTrustedCompany $versionInfo.CompanyName)) {
-                        $severity = "WARNING"
-                    } elseif (-not $hasValidSig) {
-                        if ($inTrustedDir) {
-                            $severity = "WARNING"
-                        } else {
-                            $severity = "CRITICAL"
-                            $vtCandidates.Add($file) | Out-Null
-                        }
+                    } else {
+                        # Unsigned, whatever company its version info claims
+                        $severity = "CRITICAL"
+                        $vtCandidates.Add($file) | Out-Null
                     }
-                } else {
-                    if ($inTrustedDir) { continue }
                 }
 
                 $doubleExt = $false

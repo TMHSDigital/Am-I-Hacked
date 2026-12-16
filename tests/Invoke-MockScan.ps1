@@ -439,6 +439,10 @@ try {
     Assert-True ((Test-IsTrustedDomain "cdn.contoso.com") -and (Test-IsTrustedDomain "CDN.CONTOSO.COM") -and -not (Test-IsTrustedDomain "example.org") -and -not (Test-IsTrustedDomain "") -and -not (Test-IsTrustedDomain $null)) "Test-IsTrustedDomain: suffix match is case-insensitive; empty and unrelated names are not trusted"
     Assert-True ((Test-IsTrustedCompany "Contoso Ltd") -and -not (Test-IsTrustedCompany "Fabrikam Inc") -and -not (Test-IsTrustedCompany "") -and -not (Test-IsTrustedCompany $null)) "Test-IsTrustedCompany: listed company trusted; empty and other companies not"
     Assert-True ((Test-IsTrustedSigner (& $mkSig "Valid" "CN=Contoso Ltd, O=Contoso Ltd")) -and -not (Test-IsTrustedSigner (& $mkSig "NotSigned" "CN=Contoso Ltd, O=Contoso Ltd")) -and -not (Test-IsTrustedSigner (& $mkSig "Valid" $null))) "Test-IsTrustedSigner: needs a valid signature with a certificate"
+    Assert-True (-not (Test-IsTrustedSigner (& $mkSig "Valid" "CN=Not Contoso Ltd Tools, O=Fan Club")) -and (Test-IsTrustedSigner (& $mkSig "Valid" 'CN=Updater, O="Contoso Ltd"'))) "Test-IsTrustedSigner matches the certificate's CN or O exactly, not a substring"
+    $script:Config = [PSCustomObject]@{ TrustedAppDirs = @("Code") }
+    Assert-True ((Test-IsInTrustedAppDir (Join-Path $env:LOCALAPPDATA "Code\x.exe")) -and -not (Test-IsInTrustedAppDir "C:\Users\Public\Codex\tool.exe") -and
+                 -not (Test-IsInTrustedAppDir (Join-Path $env:TEMP "Code\x.exe"))) "TrustedAppDirs apply only directly under Program Files or AppData, never by substring or inside temp"
     $script:Config = [PSCustomObject]@{ TrustedIPs = @() }
     Assert-True (-not (Test-IsTrustedIP "203.0.113.7")) "Test-IsTrustedIP: an empty list trusts nothing"
     $script:Config = $savedTrustCfg
@@ -945,6 +949,29 @@ try {
     try { Test-ComHijacking *> $null } finally { Remove-Item Function:\Get-ChildItem, Function:\Get-ItemProperty, Function:\Test-Path, Function:\Get-FileSignature }
     $comHits = @($script:Findings | Where-Object { $_.RuleId -eq "AIH-FS-COM-HIJACK" })
     Assert-True ($comHits.Count -eq 1 -and $script:ComSigCalls -eq 1 -and $comHits[0].Description -match [regex]::Escape((Join-Path $env:SystemRoot "Tasks\x.dll"))) "A user COM server path is normalised and signature-checked unless it is directly in System32 or SysWOW64"
+
+    Write-TestHeader "Whitelisted Names Outside System Folders"
+    function Get-CimInstance { [CmdletBinding()] param([Parameter(Position = 0)][string]$ClassName)
+        if ($ClassName -eq "Win32_Process") { [PSCustomObject]@{ ProcessId = 50; ParentProcessId = 1; Name = "svchost.exe"; ExecutablePath = "C:\Users\Public\svchost.exe"; CommandLine = "x"; CreationDate = (Get-Date) } } }
+    function Get-FileSignature { param([string]$FilePath) [PSCustomObject]@{ Status = "NotSigned"; SignerCertificate = $null } }
+    function Get-FileVersionInfo { param([string]$FilePath) $null }
+    . "$repoRoot\modules\Check-Processes.ps1"
+    $script:Findings = [System.Collections.ArrayList]::new()
+    try { Invoke-ProcessesChecks *> $null } finally { Remove-Item Function:\Get-CimInstance, Function:\Get-FileSignature, Function:\Get-FileVersionInfo }
+    Assert-True (@($script:Findings | Where-Object { $_.RuleId -eq "AIH-PROC-UNSIGNED" -and $_.Key -eq "C:\Users\Public\svchost.exe" }).Count -eq 1) "A process with a whitelisted name is still checked when it runs outside the Windows and Program Files folders"
+    . "$repoRoot\lib\Helpers.ps1"
+
+    Write-TestHeader "Temp Folder Names Are Not Trusted"
+    $wsRoot = Join-Path $testTempDir "ws local"
+    New-Item -ItemType Directory -Path (Join-Path $wsRoot "Temp\WindowsApps") -Force | Out-Null
+    Set-Content (Join-Path $wsRoot "Temp\WindowsApps\run.ps1") "Write-Output 1"
+    $savedTemp = $env:TEMP; $savedLocal = $env:LOCALAPPDATA
+    try {
+        $env:TEMP = Join-Path $wsRoot "Temp"; $env:LOCALAPPDATA = $wsRoot
+        $script:Findings = [System.Collections.ArrayList]::new()
+        Test-TempFile *> $null
+    } finally { $env:TEMP = $savedTemp; $env:LOCALAPPDATA = $savedLocal }
+    Assert-True (@($script:Findings | Where-Object { "$($_.Key)" -like "*WindowsApps\run.ps1" }).Count -eq 1) "A script in temp is reported whatever its folder is called"
 
     Write-TestHeader "Temp Scan Depth"
     $deepRoot = Join-Path $testTempDir "deep local"

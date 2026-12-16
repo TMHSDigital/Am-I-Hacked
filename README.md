@@ -367,7 +367,7 @@ Suppressed findings are dropped before they're printed or stored. The count stil
 
 | Key | Type | Description |
 |-----|------|-------------|
-| `ProcessWhitelist` | `string[]` | Process names to skip during signature checks |
+| `ProcessWhitelist` | `string[]` | Process names to skip during signature checks (only when they run from the Windows or Program Files folders) |
 | `ServiceWhitelist` | `string[]` | Service names to skip |
 | `TrustedIPs` | `string[]` | IPs/CIDRs that won't be flagged (empty by default; add only ranges you control, since provider ranges include addresses anyone can rent) |
 | `TrustedPorts` | `int[]` | Expected listening ports (affects listener checks only) |
@@ -378,7 +378,7 @@ Suppressed findings are dropped before they're printed or stored. The count stil
 | `AbuseIPDBKey` | `string` | AbuseIPDB key for IP reputation |
 | `SuspiciousParentChild` | `object[]` | Parent→Child process rules |
 | `SuspiciousTempExtensions` | `string[]` | Extensions flagged in temp directories |
-| `TrustedAppDirs` | `string[]` | App directory names to skip during scanning (empty by default; for example `"Discord"`, `"Slack"`) |
+| `TrustedAppDirs` | `string[]` | App folders directly under Program Files or your AppData folders whose processes skip the signature check (empty by default; for example `"Discord"`, `"Programs\\Python"`). Never applies inside temp folders |
 | `Suppressions` | `object[]` | Findings to silence permanently. Each entry sets `rule` (rule ID) and optionally `key`, and/or `pattern` (title); wildcards allowed; optional `reason` |
 | `BackdoorPorts` | `int[]` | Ports that trigger CRITICAL instead of WARNING on listeners |
 | `RemoveDefaults` | `object` | Built-in detection rules to drop, per list: `{ "SuspiciousTempExtensions": [".ps1"], "SuspiciousParentChild": [{ "Parent": "excel.exe", "Child": "cmd.exe" }] }` |

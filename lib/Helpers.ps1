@@ -1474,17 +1474,57 @@ function Test-IsTrustedCompany {
     return $false
 }
 
+function Get-CertNameValue {
+    <# Values of one attribute (CN, O, ...) in an X.500 subject, with quotes removed. #>
+    param([string]$Subject, [string]$Attribute)
+    foreach ($m in [regex]::Matches("$Subject", '(?:^|,)\s*' + [regex]::Escape($Attribute) + '=("(?:[^"]|"")*"|[^,]*)')) {
+        $v = $m.Groups[1].Value.Trim()
+        if ($v.StartsWith('"') -and $v.EndsWith('"') -and $v.Length -ge 2) { $v = $v.Substring(1, $v.Length - 2) -replace '""', '"' }
+        $v
+    }
+}
+
 function Test-IsTrustedSigner {
-    <# Only safe downgrade path: valid digital signature from a trusted company #>
+    <# Only safe downgrade path: a valid signature whose certificate CN or O is exactly a trusted company #>
     param($Signature)
     if (-not $Signature -or $Signature.Status -ne "Valid") { return $false }
     $signerSubject = $Signature.SignerCertificate.Subject
     if (-not $signerSubject) { return $false }
     if (-not $script:Config.TrustedCompanies) { return $false }
+    $names = @(Get-CertNameValue $signerSubject "CN") + @(Get-CertNameValue $signerSubject "O")
     foreach ($trusted in $script:Config.TrustedCompanies) {
-        if ($signerSubject -like "*$trusted*") { return $true }
+        if (@($names | Where-Object { $_ -eq $trusted }).Count -gt 0) { return $true }
     }
     return $false
+}
+
+function Test-IsInTrustedAppDir {
+    <#
+        Whether a path lies in one of the configured TrustedAppDirs, anchored right below Program Files or the
+        user's AppData folders (for example %LOCALAPPDATA%\Discord\...), never inside a temp folder.
+    #>
+    param([string]$Path)
+    if (-not $Path -or -not $script:Config.TrustedAppDirs) { return $false }
+    $tempRoots = @(Get-UniqueDirectory @($env:TEMP, "$env:LOCALAPPDATA\Temp", "$env:SystemRoot\Temp")) | ForEach-Object { $_.TrimEnd('\') + '\' }
+    if (@($tempRoots | Where-Object { $Path.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0) { return $false }
+    $roots = @($env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:LOCALAPPDATA, "$env:LOCALAPPDATA\Programs", $env:APPDATA) | Where-Object { $_ } | ForEach-Object { $_.TrimEnd('\') + '\' }
+    foreach ($root in $roots) {
+        if (-not $Path.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) { continue }
+        $rel = $Path.Substring($root.Length)
+        foreach ($dir in @($script:Config.TrustedAppDirs)) {
+            $d = "$dir".Trim('\').Replace('\\', '\')
+            if ($d -and $rel.StartsWith("$d\", [StringComparison]::OrdinalIgnoreCase)) { return $true }
+        }
+    }
+    return $false
+}
+
+function Test-IsSystemOrProgramPath {
+    <# Whether a path is under the Windows or Program Files folders (writable only by administrators). #>
+    param([string]$Path)
+    if (-not $Path) { return $false }
+    $roots = @($env:SystemRoot, $env:ProgramFiles, ${env:ProgramFiles(x86)}) | Where-Object { $_ } | ForEach-Object { $_.TrimEnd('\') + '\' }
+    return (@($roots | Where-Object { $Path.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0)
 }
 
 function Test-IsHostInDomains {

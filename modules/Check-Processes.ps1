@@ -49,16 +49,11 @@ function Invoke-ProcessesChecks {
             $procName = ($proc.Name -replace '\.exe$', '').ToLowerInvariant()
             $procPath = $proc.ExecutablePath
 
-            if ($whitelist -contains $procName) { continue }
             if (-not $procPath) { continue }
+            # A whitelisted name only counts where that program lives: a copy named svchost.exe elsewhere is checked
+            if ($whitelist -contains $procName -and (Test-IsSystemOrProgramPath $procPath)) { continue }
             if ($procPath -match "^$([regex]::Escape($env:ProgramFiles))\\WindowsApps\\") { continue }
-            if ($script:Config.TrustedAppDirs) {
-                $inTrustedDir = $false
-                foreach ($dir in $script:Config.TrustedAppDirs) {
-                    if ($procPath -like "*$dir*") { $inTrustedDir = $true; break }
-                }
-                if ($inTrustedDir) { continue }
-            }
+            if (Test-IsInTrustedAppDir $procPath) { continue }
 
             $pathKey = "$($proc.Name)|$procPath"
             if ($seenProcessPaths.ContainsKey($pathKey)) {
@@ -179,9 +174,10 @@ function Invoke-ProcessesChecks {
                     if (Test-IsTrustedSigner -Signature $sig) {
                         $severity = "INFO"
                         $title = "Trusted Signed Process in Temp: $($proc.Name)"
-                    } elseif ($versionInfo -and (Test-IsTrustedCompany $versionInfo.CompanyName)) {
-                        $severity = "WARNING"
-                        $title = "UNVERIFIED Process in Temp (claims trusted company): $($proc.Name)"
+                    } elseif ($versionInfo -and (Test-IsTrustedCompany $versionInfo.CompanyName) -and -not ($sig -and $sig.Status -eq "Valid")) {
+                        # Version info is written by whoever built the file: an unsigned file claiming a trusted vendor is suspicious, not trusted
+                        $severity = "CRITICAL"
+                        $title = "UNSIGNED Process in Temp Claiming a Trusted Company: $($proc.Name)"
                     } elseif ((-not $sig -or $sig.Status -ne "Valid") -and -not (Test-SignatureUnknown $sig)) {
                         $severity = "CRITICAL"
                         $title = "UNSIGNED Process in Temp: $($proc.Name)"
