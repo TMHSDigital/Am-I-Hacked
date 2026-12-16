@@ -26,9 +26,19 @@ jobs:
         shell: powershell
         run: .\tests\Invoke-StaticChecks.ps1; exit $LASTEXITCODE
 
+      # Pinned, so analyzer results only change when this version is bumped on purpose
+      - name: Install PSScriptAnalyzer 1.25.0
+        shell: pwsh
+        run: |
+          if (-not (Get-Module -ListAvailable PSScriptAnalyzer | Where-Object { $_.Version -eq [version]"1.25.0" })) {
+            Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser -Force -Repository PSGallery
+          }
+
       - name: BOM, parse and PSScriptAnalyzer (PowerShell 7)
         shell: pwsh
-        run: .\tests\Invoke-StaticChecks.ps1 -Analyzer; exit $LASTEXITCODE
+        run: |
+          Import-Module PSScriptAnalyzer -RequiredVersion 1.25.0
+          .\tests\Invoke-StaticChecks.ps1 -Analyzer; exit $LASTEXITCODE
 
   harness:
     name: Mock scan harness (${{ matrix.name }})
