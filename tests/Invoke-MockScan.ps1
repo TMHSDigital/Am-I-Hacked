@@ -139,6 +139,11 @@ try {
     $script:RedactMode = $true
     $script:RedactMap = [ordered]@{ "C:\Users\Jane.Doe" = "C:\Users\REDACTED-USER"; "jdoe" = "REDACTED-USER"; "WS-01" = "REDACTED-PC" }
     Assert-True ((Invoke-Redact "Path C:\Users\Jane.Doe\x on ws-01 by JDOE") -eq "Path C:\Users\REDACTED-USER\x on REDACTED-PC by REDACTED-USER") "Invoke-Redact replaces profile path, host and user case-insensitively"
+    $savedMap = $script:RedactMap
+    $script:RedactMap = [ordered]@{ "C:\Users\admin" = "C:\Users\REDACTED-USER"; "admin" = "REDACTED-USER" }
+    $tokenRed = Invoke-Redact "Run as Administrator: Add-LocalGroupMember -Group 'Administrators' -Member 'admin'. Path C:\Users\admin\x, user admin, C:\Users\admin2"
+    Assert-True ($tokenRed -eq "Run as Administrator: Add-LocalGroupMember -Group 'Administrators' -Member 'REDACTED-USER'. Path C:\Users\REDACTED-USER\x, user REDACTED-USER, C:\Users\admin2") "Invoke-Redact replaces whole tokens only (username 'admin' leaves 'Administrators' intact)" $tokenRed
+    $script:RedactMap = $savedMap
     $redObj = Invoke-RedactObject @{ A = "jdoe"; B = @("WS-01", "x"); C = [PSCustomObject]@{ D = "C:\Users\Jane.Doe" } }
     Assert-True ($redObj.A -eq "REDACTED-USER" -and $redObj.B[0] -eq "REDACTED-PC" -and $redObj.B[1] -eq "x" -and $redObj.C.D -eq "C:\Users\REDACTED-USER") "Invoke-RedactObject redacts nested hashtables, arrays and objects"
     $when = Get-Date "2026-01-02 03:04:05"

@@ -190,7 +190,9 @@ function Invoke-Redact {
     param([string]$Text)
     if (-not $script:RedactMode -or -not $Text) { return $Text }
     foreach ($key in $script:RedactMap.Keys) {
-        $Text = $Text -replace [regex]::Escape($key), $script:RedactMap[$key]
+        # Whole tokens only: a username such as "admin" must not rewrite "Administrators" or a cmdlet name
+        $pattern = '(?<![A-Za-z0-9_])' + [regex]::Escape($key) + '(?![A-Za-z0-9_-])'
+        $Text = $Text -replace $pattern, ($script:RedactMap[$key] -replace '\$', '$$$$')
     }
     return $Text
 }
