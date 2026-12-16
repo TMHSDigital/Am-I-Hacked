@@ -470,9 +470,9 @@ function Test-WildcardMatch {
     try { return [bool]($Value -like $Pattern) } catch { return $false }
 }
 
-function Test-FindingSuppressed {
+function Get-MatchingSuppression {
     <#
-        A suppression entry silences a finding when every field it sets matches:
+        The first suppression entry that silences a finding, or $null. An entry matches when every field it sets matches:
           pattern - wildcard against the Title (original format)
           rule    - wildcard against the RuleId
           key     - wildcard against the Key (only together with pattern or rule)
@@ -487,10 +487,18 @@ function Test-FindingSuppressed {
         if ($pattern -and -not (Test-WildcardMatch $Title $pattern)) { continue }
         if ($rule -and -not (Test-WildcardMatch $RuleId $rule)) { continue }
         if ($keyPattern -and -not (Test-WildcardMatch $Key $keyPattern)) { continue }
-        return $true
+        return $sup
     }
-    return $false
+    return $null
 }
+
+function Test-FindingSuppressed {
+    param([string]$Title, [string]$RuleId, [string]$Key, [object[]]$Suppressions)
+    return ($null -ne (Get-MatchingSuppression -Title $Title -RuleId $RuleId -Key $Key -Suppressions $Suppressions))
+}
+
+# Findings dropped by a suppression, kept so the report and JSON can show what was hidden and why
+$script:SuppressedFindings = [System.Collections.ArrayList]::new()
 
 function Add-Finding {
     param(
@@ -510,8 +518,17 @@ function Add-Finding {
     if (-not $RuleId) { $RuleId = Get-FallbackRuleId -Category $Category -Title $Title }
 
     # Suppressions match the real values, so the same config behaves the same with and without -Redact/-CIMode
-    if (Test-FindingSuppressed -Title $Title -RuleId $RuleId -Key $Key -Suppressions $script:Config.Suppressions) {
+    $suppression = Get-MatchingSuppression -Title $Title -RuleId $RuleId -Key $Key -Suppressions $script:Config.Suppressions
+    if ($suppression) {
         $script:SuppressedCount++
+        [void]$script:SuppressedFindings.Add([PSCustomObject]@{
+            Severity = $Severity
+            RuleId   = $RuleId
+            Key      = Invoke-Redact $Key
+            Title    = Invoke-Redact $Title
+            Matched  = (@(foreach ($f in "rule", "pattern", "key") { if ("$($suppression.$f)") { "$f=$($suppression.$f)" } }) -join ", ")
+            Reason   = "$($suppression.reason)"
+        })
         return
     }
 
@@ -753,6 +770,8 @@ function Test-Config {
         if ($null -eq $sup) { continue }
         if (-not "$($sup.pattern)" -and -not "$($sup.rule)") {
             $problems.Add("A suppression entry without 'rule' or 'pattern' never matches: $($sup | ConvertTo-Json -Compress)")
+        } elseif (-not "$($sup.key)" -and "$($sup.pattern)$($sup.rule)" -match '^[*?]+$') {
+            $problems.Add("A suppression entry matches every finding (only wildcards, no key): $($sup | ConvertTo-Json -Compress). Each finding it hides is listed in the report's Suppressed section.")
         }
     }
     return $problems.ToArray()

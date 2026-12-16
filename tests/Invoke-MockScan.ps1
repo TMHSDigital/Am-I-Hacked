@@ -450,6 +450,21 @@ try {
     Assert-True ($script:Findings.Count -eq 0 -and $script:SuppressedCount -eq 1) "A suppression written against the real path still applies under -Redact"
     $script:SuppressedCount = 0
 
+    $script:SuppressedFindings = [System.Collections.ArrayList]::new()
+    $script:Config = @{ Suppressions = @([PSCustomObject]@{ rule = "AIH-PROC-*"; reason = "lab <machine>" }) }
+    Add-Finding -Severity "CRITICAL" -Category "Process" -RuleId "AIH-PROC-UNSIGNED" -Key "C:\x\a.exe" -Title "Unsigned Process: a.exe" -Description "d" *> $null
+    $sf = @($script:SuppressedFindings)
+    Assert-True ($sf.Count -eq 1 -and $sf[0].RuleId -eq "AIH-PROC-UNSIGNED" -and $sf[0].Severity -eq "CRITICAL" -and $sf[0].Matched -eq "rule=AIH-PROC-*" -and $sf[0].Reason -eq "lab <machine>") "Suppressed findings are kept with the matching entry and its reason"
+    $supReport = Join-Path $testTempDir "unit_suppressed.html"
+    Generate-HtmlReport -Findings ([System.Collections.ArrayList]::new()) -SystemInfo @{ ComputerName = "U"; UserName = "u"; Domain = "u"; OSVersion = "u"; OSBuild = "0"; PSVersion = "5.1"; IsAdmin = $false; ScanTime = (Get-Date) } `
+        -OutputFile $supReport -Duration ([timespan]::FromSeconds(1)) -Version "test" -SuppressedFindings $sf | Out-Null
+    $supHtml = Get-Content $supReport -Raw
+    Assert-True ($supHtml -match "Suppressed \(1\)" -and $supHtml -match "including 1 CRITICAL" -and $supHtml -match "lab &lt;machine&gt;") "The report lists suppressed findings (escaped) and the verdict mentions suppressed CRITICALs"
+    $catchAll = @(Test-Config -Config ([PSCustomObject]@{ Suppressions = @([PSCustomObject]@{ rule = "*" }) }) -Defaults ([PSCustomObject]@{ Suppressions = @() }))
+    Assert-True (($catchAll -join " ") -match "matches every finding") "A catch-all suppression is reported" ($catchAll -join " | ")
+    $script:SuppressedFindings = [System.Collections.ArrayList]::new()
+    $script:SuppressedCount = 0
+
     $script:Config = @{ Suppressions = @() }
     $script:Findings = [System.Collections.ArrayList]::new()
     $script:RedactMode = $true

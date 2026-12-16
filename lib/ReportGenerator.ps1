@@ -11,7 +11,8 @@ function Generate-HtmlReport {
         [timespan]$Duration,
         [string]$Version,
         [int]$SuppressedCount = 0,
-        [object[]]$CheckErrors = @()
+        [object[]]$CheckErrors = @(),
+        [object[]]$SuppressedFindings = @()
     )
 
     $sevCounts = Get-SeverityCounts $Findings
@@ -33,6 +34,20 @@ function Generate-HtmlReport {
         "SUSPICIOUS"  { $verdictColor = "#f59e0b"; $verdictIcon = "warning";  $verdictMessage = "Multiple warnings detected. Investigation recommended." }
         "CAUTION"     { $verdictColor = "#eab308"; $verdictIcon = "warning";  $verdictMessage = "Some warnings found. Review the findings below." }
         default       { $verdictColor = "#22c55e"; $verdictIcon = "check";    $verdictMessage = "No critical issues detected. Your system appears clean." }
+    }
+
+    $SuppressedFindings = @($SuppressedFindings | Where-Object { $_ })
+    if ($SuppressedFindings.Count -gt 0) {
+        $supCrit = @($SuppressedFindings | Where-Object { $_.Severity -eq "CRITICAL" }).Count
+        $verdictMessage += " $($SuppressedFindings.Count) finding(s) were suppressed by config.json$(if ($supCrit) { ", including $supCrit CRITICAL" }); see Suppressed below."
+    }
+    $suppressedHtml = ""
+    if ($SuppressedFindings.Count -gt 0) {
+        $enc = { param($v) [System.Net.WebUtility]::HtmlEncode("$v") }
+        $rows = ($SuppressedFindings | ForEach-Object {
+            "<tr><td>$(& $enc $_.Severity)</td><td>$(& $enc $_.RuleId)</td><td>$(& $enc $_.Title)</td><td>$(& $enc $_.Key)</td><td>$(& $enc $_.Matched)</td><td>$(& $enc $_.Reason)</td></tr>"
+        }) -join "`n"
+        $suppressedHtml = "<details class=`"system-info suppressed-findings`"><summary>Suppressed ($($SuppressedFindings.Count)): findings hidden by config.json</summary><table><tr><th>Severity</th><th>Rule</th><th>Title</th><th>Key</th><th>Matched by</th><th>Reason</th></tr>$rows</table></details>"
     }
 
     $coverageHtml = ""
@@ -784,6 +799,8 @@ function Generate-HtmlReport {
         ${categoryChartHtml}
 
         ${coverageHtml}
+
+        ${suppressedHtml}
 
         <div class="system-info">
             <div><span class="label">Computer</span><span class="value">$([System.Net.WebUtility]::HtmlEncode($SystemInfo.ComputerName))</span></div>

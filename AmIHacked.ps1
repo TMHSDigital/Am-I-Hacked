@@ -343,7 +343,8 @@ try {
                         -Duration $duration `
                         -Version $script:Version `
                         -SuppressedCount $script:SuppressedCount `
-                        -CheckErrors @($script:CheckErrors)
+                        -CheckErrors @($script:CheckErrors) `
+                        -SuppressedFindings @($script:SuppressedFindings)
     $reportWritten = $true
 } catch {
     Add-CheckError -Module "Output" -Check "HTML report" -Reason "$_"
@@ -361,6 +362,7 @@ if ($ExportJson) {
         SystemInfo  = $script:SystemInfo
         Findings    = @($script:Findings)
         CheckErrors = @($script:CheckErrors)
+        SuppressedFindings = @($script:SuppressedFindings)
         Duration    = $duration.TotalSeconds
     })
     try {
@@ -402,6 +404,7 @@ $infoCount = $sevCounts.Info
 $totalCount = $sevCounts.Total
 
 $checkErrorCount = $script:CheckErrors.Count
+$suppressedCrit = @($script:SuppressedFindings | Where-Object { $_.Severity -eq "CRITICAL" }).Count
 $scanVerdict = Get-ScanVerdict -Critical $critCount -Warning $warnCount -CheckErrorCount $checkErrorCount
 $verdict = $scanVerdict.Verdict
 $verdictColor = switch ($verdict) {
@@ -480,8 +483,11 @@ if ($checkErrorCount -gt 0) {
     foreach ($ce in $script:CheckErrors) {
         Write-Host "     - $($ce.Check) ($($ce.Module)): $($ce.Reason)" -ForegroundColor Yellow
     }
-} elseif ($verdict -eq "CLEAN") {
+} elseif ($verdict -eq "CLEAN" -and $suppressedCrit -eq 0) {
     Write-Host "  [+] No threats detected. System appears clean." -ForegroundColor Green
+}
+if ($script:SuppressedCount -gt 0) {
+    Write-Host "  [i] $($script:SuppressedCount) finding(s) suppressed by config.json$(if ($suppressedCrit) { ", including $suppressedCrit CRITICAL" }). They are listed in the report's Suppressed section." -ForegroundColor $(if ($suppressedCrit) { "Yellow" } else { "DarkGray" })
 }
 
 Write-Host ""
@@ -497,6 +503,7 @@ if ($script:NonInteractive) {
         warning    = $warnCount
         info       = $infoCount
         suppressed = $script:SuppressedCount
+        suppressedCritical = $suppressedCrit
         total      = $totalCount
         incomplete = ($checkErrorCount -gt 0)
         checkErrors = @($script:CheckErrors | ForEach-Object { "$($_.Module)/$($_.Check)" })
