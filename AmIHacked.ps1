@@ -316,7 +316,7 @@ foreach ($mod in $discoveredModules) {
         Write-Host "] " -NoNewline -ForegroundColor DarkGray
         Write-Host (Invoke-Redact "ERROR in $($mod.Name): $_") -ForegroundColor Red
         [void]$script:CheckErrors.Add([PSCustomObject]@{ Module = $mod.Name; Check = "module"; Reason = (Invoke-Redact "$_") })
-        Add-Finding -Severity "INFO" -Category $mod.Name -RuleId "AIH-GEN-MODULE-ERROR" -Key "$($mod.Name)" -Title "Module Error" `
+        Add-Finding -Severity "INFO" -Category (Get-ModuleCategory $mod.Name) -RuleId "AIH-GEN-MODULE-ERROR" -Key "$($mod.Name)" -Title "Module Error" `
             -Description "The $($mod.Description) module encountered an error: $_" `
             -Remediation "Check that all dependencies are available and you have appropriate permissions."
     }

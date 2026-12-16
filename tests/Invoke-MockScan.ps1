@@ -191,6 +191,16 @@ try {
     Assert-True (@($externalLoads).Count -eq 0 -and $unitHtml -match "Content-Security-Policy") "Report loads no external resources and sets a CSP" (@($externalLoads) -join ", ")
     Assert-True ($unitHtml.Contains("Unit info &lt;b&gt;markup&lt;/b&gt;") -and -not $unitHtml.Contains("<b>markup</b>")) "Finding titles are HTML-encoded in the report"
 
+    Write-TestHeader "Module Error Category"
+    $moduleCats = @{}
+    foreach ($m in Get-ChildItem "$repoRoot\modules" -Filter "Check-*.ps1") {
+        $mName = $m.BaseName -replace '^Check-', ''
+        $cats = @([regex]::Matches((Get-Content $m.FullName -Raw), '-Category "(\w+)"') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+        $moduleCats[$mName] = $cats
+    }
+    $catWrong = @($moduleCats.Keys | Where-Object { $moduleCats[$_].Count -gt 0 -and (Get-ModuleCategory $_) -notin $moduleCats[$_] })
+    Assert-True ($catWrong.Count -eq 0) "Module errors use the same category as the module's findings" ($catWrong -join ", ")
+
     Write-TestHeader "Report Escaping And Copy Commands"
     $escFindings = [System.Collections.ArrayList]::new()
     $escFindings.Add([PSCustomObject]@{ Severity = "WARNING"; Category = "Unit"; Title = "e1"; Description = "a <script>x</script> b"; Remediation = "If unexpected, disable it: Disable-ScheduledTask -TaskName 'T' -TaskPath '\'"; Details = @{ P = '</pre><script>1</script>' }; MITRE = @("T1059.001") }) | Out-Null

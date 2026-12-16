@@ -27,6 +27,16 @@ $script:CategoryDisplayNames = @{
     "Baseline"       = "Baseline Comparison"
 }
 
+function Get-ModuleCategory {
+    <# The finding category a module's own findings use (Processes -> Process, Accounts -> Account), so module errors group with them. #>
+    param([string]$ModuleName)
+    switch ($ModuleName) {
+        "Processes" { return "Process" }
+        "Accounts"  { return "Account" }
+        default     { return $ModuleName }
+    }
+}
+
 function Get-SeverityCounts {
     <# CRITICAL/WARNING/INFO counts for a list of findings (always arrays, so a single match counts as 1 in PS 5.1). #>
     param([object[]]$Findings)
