@@ -347,6 +347,21 @@ try {
     $catWrong = @($moduleCats.Keys | Where-Object { $moduleCats[$_].Count -gt 0 -and (Get-ModuleCategory $_) -notin $moduleCats[$_] })
     Assert-True ($catWrong.Count -eq 0) "Module errors use the same category as the module's findings" ($catWrong -join ", ")
 
+    Write-TestHeader "Remediation Command Quoting"
+    $quoteCases = @("plain.lnk", "it's.lnk", ("typo" + [char]0x2019 + "s.lnk"), ("a" + [char]0x2018 + "b" + [char]0x201B + ".lnk"), "dollar `$(x).lnk")
+    $quoteWrong = @(foreach ($q in $quoteCases) {
+        $cmd = "Remove-Item -LiteralPath $(ConvertTo-PSLiteral "C:\x\$q")"
+        $tok = $null; $err = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseInput($cmd, [ref]$tok, [ref]$err)
+        $stmts = @($ast.EndBlock.Statements)
+        $arg = if ($stmts.Count -eq 1) { $stmts[0].PipelineElements[0].CommandElements[2].Value } else { $null }
+        if (@($err).Count -gt 0 -or $stmts.Count -ne 1 -or $arg -ne "C:\x\$q") { $q }
+    })
+    Assert-True ($quoteWrong.Count -eq 0) "Values in remediation commands stay one literal argument, whatever quotes they contain" ($quoteWrong -join " | ")
+    Assert-True ((ConvertTo-WqlString "a'b\c") -eq "a\'b\\c") "Values in WQL filters are escaped"
+    $remLines = @(Get-ChildItem "$repoRoot\modules", "$repoRoot\lib" -Filter "*.ps1" | Select-String -Pattern '-Remediation "[^"]*''\$\(' | ForEach-Object { "$($_.Filename):$($_.LineNumber)" })
+    Assert-True ($remLines.Count -eq 0) "Remediation commands build quoted values with ConvertTo-PSLiteral" ($remLines -join ", ")
+
     Write-TestHeader "Report Escaping And Copy Commands"
     $escFindings = [System.Collections.ArrayList]::new()
     $escFindings.Add([PSCustomObject]@{ Severity = "WARNING"; Category = "Unit"; Title = "e1"; Description = "a <script>x</script> b"; Remediation = "If unexpected, disable it: Disable-ScheduledTask -TaskName 'T' -TaskPath '\'"; Details = @{ P = '</pre><script>1</script>' }; MITRE = @("T1059.001") }) | Out-Null

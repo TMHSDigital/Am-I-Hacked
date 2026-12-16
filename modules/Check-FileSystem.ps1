@@ -273,7 +273,7 @@ function Test-AlternateDataStream {
                         -RuleId "AIH-FS-ALTERNATE-DATA-STREAM" -Key "$($file.FullName):$($stream.Stream)" `
                         -Title "Alternate Data Stream: $($file.Name):$($stream.Stream)" `
                         -Description "File '$($file.FullName)' has a hidden Alternate Data Stream named '$($stream.Stream)' ($($stream.Length) bytes). ADS can be used to hide malicious payloads within innocent-looking files." `
-                        -Remediation "Inspect the stream content: Get-Content '$($file.FullName)' -Stream '$($stream.Stream)'. Remove with: Remove-Item '$($file.FullName)' -Stream '$($stream.Stream)'" `
+                        -Remediation "Inspect the stream content: Get-Content $(ConvertTo-PSLiteral $file.FullName) -Stream $(ConvertTo-PSLiteral $stream.Stream). Remove with: Remove-Item $(ConvertTo-PSLiteral $file.FullName) -Stream $(ConvertTo-PSLiteral $stream.Stream)" `
                         -Details @{
                             FilePath = $file.FullName
                             StreamName = $stream.Stream
@@ -395,7 +395,7 @@ function Test-AutorunPersistence {
                 -RuleId "AIH-FS-AUTORUN-SUSPICIOUS" -Key "$key\$($prop.Name)" `
                 -Title "Suspicious Autorun: $($prop.Name)" `
                 -Description "Registry key '$key' contains a suspicious autorun entry '$($prop.Name)' with value: '$value'. This persistence mechanism will execute every time the system/user starts." `
-                -Remediation "If you don't recognize this entry, remove it: Remove-ItemProperty -Path '$key' -Name '$($prop.Name)'" `
+                -Remediation "If you don't recognize this entry, remove it: Remove-ItemProperty -Path $(ConvertTo-PSLiteral $key) -Name $(ConvertTo-PSLiteral $prop.Name)" `
                 -Details @{
                     RegistryKey = $key
                     EntryName = $prop.Name
@@ -439,7 +439,7 @@ function Test-StartupFolder {
                     -RuleId "AIH-FS-STARTUP-FOLDER" -Key "$($item.FullName)" `
                     -Title "Startup Folder Entry: $($item.Name)" `
                     -Description "Found '$($item.Name)' in startup folder '$startupFolder'. Files placed here execute automatically at user logon. Verify this is a legitimate application." `
-                    -Remediation "If unexpected, remove: Remove-Item '$($item.FullName)'" `
+                    -Remediation "If unexpected, remove: Remove-Item $(ConvertTo-PSLiteral $item.FullName)" `
                     -Details @{
                         Path     = $item.FullName
                         Folder   = $startupFolder
@@ -470,7 +470,7 @@ function Test-AdvancedPersistence {
                     -RuleId "AIH-FS-IFEO-DEBUGGER" -Key "$($ifeoKey.PSChildName)" `
                     -Title "IFEO Debugger Hijack: $($ifeoKey.PSChildName)" `
                     -Description "Image File Execution Options for '$($ifeoKey.PSChildName)' has a Debugger set to '$($debugger.Debugger)'. This causes a different executable to run when the target is launched — a technique used for silent process injection and persistence." `
-                    -Remediation "Remove-ItemProperty -Path '$($ifeoKey.PSPath)' -Name 'Debugger'" `
+                    -Remediation "Remove-ItemProperty -Path $(ConvertTo-PSLiteral $ifeoKey.PSPath) -Name 'Debugger'" `
                     -Details @{
                         TargetExe = $ifeoKey.PSChildName
                         Debugger = $debugger.Debugger
@@ -517,7 +517,7 @@ function Test-AdvancedPersistence {
                     -RuleId "AIH-FS-WINLOGON-USERINIT" `
                     -Title "Winlogon Userinit Modified" `
                     -Description "Winlogon Userinit is set to '$($winlogon.Userinit)' instead of the default. Additional entries execute at every logon — a persistence technique." `
-                    -Remediation "Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' -Name 'Userinit' -Value '$expectedUserinit'" `
+                    -Remediation "Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' -Name 'Userinit' -Value $(ConvertTo-PSLiteral $expectedUserinit)" `
                     -Details @{ CurrentUserinit = $winlogon.Userinit; ExpectedUserinit = $expectedUserinit } `
                     -MITRE @("T1547.004")
             }
@@ -567,7 +567,7 @@ function Test-ComHijacking {
                         -RuleId "AIH-FS-COM-HIJACK" -Key "$($clsid.PSChildName)" `
                         -Title "COM Hijack: $($clsid.PSChildName)" `
                         -Description "User-level COM object '$($clsid.PSChildName)' points to unsigned DLL '$dllPath' outside standard system directories." `
-                        -Remediation "Remove-Item -Path '$($clsid.PSPath)' -Recurse" `
+                        -Remediation "Remove-Item -Path $(ConvertTo-PSLiteral $clsid.PSPath) -Recurse" `
                         -Details @{
                             CLSID = $clsid.PSChildName
                             DLLPath = $dllPath
@@ -606,13 +606,11 @@ function Test-WmiPersistence {
                 $filterRef = ConvertTo-WmiRefString $binding.Filter
                 $consumerRef = ConvertTo-WmiRefString $binding.Consumer
                 if (Test-IsDefaultWmiBinding -Filter $filterRef -Consumer $consumerRef) { continue }
-                $filterNameLit = ([string]$binding.Filter.Name) -replace "'", "''"
-                $consumerNameLit = ([string]$binding.Consumer.Name) -replace "'", "''"
                 Add-Finding -Severity $nsSeverity -Category "FileSystem" `
                     -RuleId "AIH-FS-WMI-BINDING" -Key "$ns|$filterRef|$consumerRef" `
                     -Title "WMI Persistence Binding Found$nsLabel" `
                     -Description "WMI event subscription binding detected in '$ns': Filter='$filterRef' Consumer='$consumerRef'. WMI persistence survives reboots and is nearly invisible to standard tools — heavily used by advanced threats." `
-                    -Remediation "Get-CimInstance -Namespace '$ns' -ClassName __FilterToConsumerBinding | Where-Object { `$_.Filter.Name -eq '$filterNameLit' -and `$_.Consumer.Name -eq '$consumerNameLit' } | Remove-CimInstance" `
+                    -Remediation "Get-CimInstance -Namespace $(ConvertTo-PSLiteral $ns) -ClassName __FilterToConsumerBinding | Where-Object { `$_.Filter.Name -eq $(ConvertTo-PSLiteral $binding.Filter.Name) -and `$_.Consumer.Name -eq $(ConvertTo-PSLiteral $binding.Consumer.Name) } | Remove-CimInstance" `
                     -Details @{
                         Namespace = $ns
                         Filter = $filterRef
@@ -627,7 +625,7 @@ function Test-WmiPersistence {
                         -RuleId "AIH-FS-WMI-COMMANDLINE-CONSUMER" -Key "$ns|$($consumer.Name)" `
                         -Title "WMI CommandLine Consumer: $($consumer.Name)$nsLabel" `
                         -Description "WMI CommandLineEventConsumer '$($consumer.Name)' in '$ns' executes: '$($consumer.CommandLineTemplate)'. This will run automatically when the associated WMI event fires." `
-                        -Remediation "Get-CimInstance -Namespace '$ns' -ClassName CommandLineEventConsumer -Filter `"Name='$($consumer.Name)'`" | Remove-CimInstance" `
+                        -Remediation "Get-CimInstance -Namespace $(ConvertTo-PSLiteral $ns) -ClassName CommandLineEventConsumer -Filter $(ConvertTo-PSLiteral "Name='$(ConvertTo-WqlString $consumer.Name)'") | Remove-CimInstance" `
                         -Details @{ Namespace = $ns; Name = $consumer.Name; Command = $consumer.CommandLineTemplate } `
                         -MITRE @("T1546.003")
                 }
@@ -639,7 +637,7 @@ function Test-WmiPersistence {
                         -RuleId "AIH-FS-WMI-SCRIPT-CONSUMER" -Key "$ns|$($consumer.Name)" `
                         -Title "WMI Script Consumer: $($consumer.Name)$nsLabel" `
                         -Description "WMI ActiveScriptEventConsumer '$($consumer.Name)' in '$ns' runs script code when triggered. This is a fileless persistence mechanism." `
-                        -Remediation "Get-CimInstance -Namespace '$ns' -ClassName ActiveScriptEventConsumer -Filter `"Name='$($consumer.Name)'`" | Remove-CimInstance" `
+                        -Remediation "Get-CimInstance -Namespace $(ConvertTo-PSLiteral $ns) -ClassName ActiveScriptEventConsumer -Filter $(ConvertTo-PSLiteral "Name='$(ConvertTo-WqlString $consumer.Name)'") | Remove-CimInstance" `
                         -Details @{ Namespace = $ns; Name = $consumer.Name; ScriptingEngine = $consumer.ScriptingEngine } `
                         -MITRE @("T1546.003")
                 }
@@ -661,7 +659,7 @@ function Test-WmiPersistence {
                     -RuleId "AIH-FS-WMI-NAMESPACE" -Key "root\$nsName" `
                     -Title "Non-Standard WMI Namespace: root\$nsName" `
                     -Description "WMI namespace 'root\$nsName' is not a standard Windows namespace. Attackers create custom namespaces to store payloads and maintain persistence outside normal visibility." `
-                    -Remediation "Investigate contents: Get-CimInstance -Namespace 'root\$nsName' -ClassName __Namespace -ErrorAction SilentlyContinue" `
+                    -Remediation "Investigate contents: Get-CimInstance -Namespace $(ConvertTo-PSLiteral "root\$nsName") -ClassName __Namespace -ErrorAction SilentlyContinue" `
                     -Details @{ Namespace = "root\$nsName" } `
                     -MITRE @("T1546.003")
             }
@@ -719,7 +717,7 @@ function Test-ScheduledTask {
                             -RuleId "AIH-FS-SCHEDULED-TASK" -Key "$($task.TaskPath)$($task.TaskName)" `
                             -Title "Suspicious Scheduled Task: $($task.TaskName)" `
                             -Description "Scheduled task '$($task.TaskName)' (Path: $($task.TaskPath)) executes: '$execute' with arguments: '$taskArgs'. This task runs as: $($task.Principal.UserId)." `
-                            -Remediation "If you don't recognize this task, disable it: Disable-ScheduledTask -TaskName '$($task.TaskName)' -TaskPath '$($task.TaskPath)'" `
+                            -Remediation "If you don't recognize this task, disable it: Disable-ScheduledTask -TaskName $(ConvertTo-PSLiteral $task.TaskName) -TaskPath $(ConvertTo-PSLiteral $task.TaskPath)" `
                             -Details @{
                                 TaskName = $task.TaskName
                                 TaskPath = $task.TaskPath
@@ -865,7 +863,7 @@ function Test-BitsJob {
                         -RuleId "AIH-FS-BITS-JOB" -Key "$($job.DisplayName)" `
                         -Title "Suspicious BITS Job: $($job.DisplayName)" `
                         -Description "BITS transfer job '$($job.DisplayName)' flagged: $($reasons -join '; '). URL: '$url'. BITS jobs can be used for stealthy file downloads that survive reboots and bypass many security tools." `
-                        -Remediation "Remove-BitsTransfer -BitsJob (Get-BitsTransfer -Name '$($job.DisplayName)' -AllUsers)" `
+                        -Remediation "Remove-BitsTransfer -BitsJob (Get-BitsTransfer -Name $(ConvertTo-PSLiteral $job.DisplayName) -AllUsers)" `
                         -Details @{
                             JobName = $job.DisplayName
                             JobState = $job.JobState
@@ -925,7 +923,7 @@ function Test-DefenderExclusion {
                     -RuleId "AIH-FS-DEFENDER-EXCLUSION-PATH" -Key "$path" `
                     -Title "Defender Exclusion (Path): $path" `
                     -Description "Windows Defender is configured to exclude path '$path' from scanning. Attackers commonly add exclusions to hide malware." `
-                    -Remediation "If you didn't add this exclusion, remove it: Remove-MpPreference -ExclusionPath '$path'" `
+                    -Remediation "If you didn't add this exclusion, remove it: Remove-MpPreference -ExclusionPath $(ConvertTo-PSLiteral $path)" `
                     -Details @{ ExclusionType = "Path"; Value = $path } `
                     -MITRE @("T1562.001")
             }
@@ -937,7 +935,7 @@ function Test-DefenderExclusion {
                     -RuleId "AIH-FS-DEFENDER-EXCLUSION-PROCESS" -Key "$proc" `
                     -Title "Defender Exclusion (Process): $proc" `
                     -Description "Windows Defender excludes process '$proc' from scanning." `
-                    -Remediation "Remove if unexpected: Remove-MpPreference -ExclusionProcess '$proc'" `
+                    -Remediation "Remove if unexpected: Remove-MpPreference -ExclusionProcess $(ConvertTo-PSLiteral $proc)" `
                     -Details @{ ExclusionType = "Process"; Value = $proc } `
                     -MITRE @("T1562.001")
             }
@@ -949,7 +947,7 @@ function Test-DefenderExclusion {
                     -RuleId "AIH-FS-DEFENDER-EXCLUSION-EXTENSION" -Key "$ext" `
                     -Title "Defender Exclusion (Extension): $ext" `
                     -Description "Windows Defender excludes all '*$ext' files from scanning." `
-                    -Remediation "Remove if unexpected: Remove-MpPreference -ExclusionExtension '$ext'" `
+                    -Remediation "Remove if unexpected: Remove-MpPreference -ExclusionExtension $(ConvertTo-PSLiteral $ext)" `
                     -Details @{ ExclusionType = "Extension"; Value = $ext } `
                     -MITRE @("T1562.001")
             }

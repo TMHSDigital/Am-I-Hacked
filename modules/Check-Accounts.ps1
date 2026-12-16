@@ -62,7 +62,7 @@ function Invoke-AccountsChecks {
                                 -RuleId "AIH-ACCT-NO-PASSWORD-DATE" -Key "$($user.Name)" `
                                 -Title "No Password Set Date: $($user.Name)" `
                                 -Description "Enabled local account '$($user.Name)' has no password-set date. This happens for accounts created without a password (for example 'New-LocalUser -NoPassword')." `
-                                -Remediation "Verify this account is legitimate. If you didn't create it, disable it: Disable-LocalUser -Name '$($user.Name)'" `
+                                -Remediation "Verify this account is legitimate. If you didn't create it, disable it: Disable-LocalUser -Name $(ConvertTo-PSLiteral $user.Name)" `
                                 -Details @{ Username = $user.Name; Enabled = $user.Enabled; PasswordRequired = $user.PasswordRequired; Description = $user.Description } `
                                 -MITRE @("T1136.001")
                         } elseif (((Get-Date) - $user.PasswordLastSet).TotalDays -le $maxAgeDays) {
@@ -70,7 +70,7 @@ function Invoke-AccountsChecks {
                                 -RuleId "AIH-ACCT-NEW-ACCOUNT" -Key "$($user.Name)" `
                                 -Title "Recently Created Account: $($user.Name)" `
                                 -Description "Local account '$($user.Name)' was created or had its password set within the last $maxAgeDays days (Password set: $(Format-Timestamp $user.PasswordLastSet)). Attackers create local accounts for persistent access." `
-                                -Remediation "Verify this account is legitimate. If you didn't create it, disable it immediately: Disable-LocalUser -Name '$($user.Name)'" `
+                                -Remediation "Verify this account is legitimate. If you didn't create it, disable it immediately: Disable-LocalUser -Name $(ConvertTo-PSLiteral $user.Name)" `
                                 -Details @{
                                     Username = $user.Name
                                     Enabled = $user.Enabled
@@ -88,7 +88,7 @@ function Invoke-AccountsChecks {
                                 -RuleId "AIH-ACCT-NO-PASSWORD-REQUIRED" -Key "$($user.Name)" `
                                 -Title "No Password Required: $($user.Name)" `
                                 -Description "Local account '$($user.Name)' does not require a password. This is a significant security risk." `
-                                -Remediation "Set a strong password: Set-LocalUser -Name '$($user.Name)' -PasswordRequired `$true" `
+                                -Remediation "Set a strong password: Set-LocalUser -Name $(ConvertTo-PSLiteral $user.Name) -PasswordRequired `$true" `
                                 -Details @{ Username = $user.Name; Enabled = $user.Enabled } `
                                 -MITRE @("T1078.003")
                         }
@@ -141,7 +141,7 @@ function Invoke-AccountsChecks {
                         -RuleId "AIH-ACCT-UNEXPECTED-ADMIN" -Key "$($member.Name)" `
                         -Title "Unexpected Admin: $($member.Name)" `
                         -Description "User '$($member.Name)' ($($member.ObjectClass)) is a member of the local Administrators group. Verify this is intentional." `
-                        -Remediation "If unexpected, remove with: Remove-LocalGroupMember -SID 'S-1-5-32-544' -Member '$($member.Name)'" `
+                        -Remediation "If unexpected, remove with: Remove-LocalGroupMember -SID 'S-1-5-32-544' -Member $(ConvertTo-PSLiteral $member.Name)" `
                         -Details @{
                             Name = $member.Name
                             SID = $member.SID

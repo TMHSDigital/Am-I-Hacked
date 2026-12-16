@@ -338,7 +338,7 @@ function Invoke-DefenseEvasionChecks {
                         -RuleId "AIH-DE-ETW-AUTOLOGGER" -Key "$logger" `
                         -Title "ETW Autologger Disabled: $logger" `
                         -Description "The $logger ETW autologger has been disabled. This reduces system audit coverage." `
-                        -Remediation "Set-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\WMI\Autologger\$logger' -Name 'Start' -Value 1" `
+                        -Remediation "Set-ItemProperty -Path $(ConvertTo-PSLiteral "HKLM:\SYSTEM\CurrentControlSet\Control\WMI\Autologger\$logger") -Name 'Start' -Value 1" `
                         -MITRE @("T1562.002")
                 }
             }
@@ -397,7 +397,7 @@ function Invoke-DefenseEvasionChecks {
                         -RuleId "AIH-DE-PS-PROFILE" -Key "$($psProfile.Path)" `
                         -Title "Suspicious PowerShell Profile: $($psProfile.Name)" `
                         -Description "The PowerShell profile '$($psProfile.Name)' (owner: $($psProfile.Owner)) at '$($psProfile.Path)' contains suspicious patterns. Attackers inject code into PS profiles to execute malicious commands on every PowerShell session. Matched patterns: $($matched -join ', ')." `
-                        -Remediation "Review the profile content: Get-Content '$($psProfile.Path)'. Remove suspicious lines or rename the file." `
+                        -Remediation "Review the profile content: Get-Content $(ConvertTo-PSLiteral $psProfile.Path). Remove suspicious lines or rename the file." `
                         -Details @{
                             Path            = $psProfile.Path
                             ProfileName     = $psProfile.Name

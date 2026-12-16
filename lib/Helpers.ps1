@@ -497,6 +497,22 @@ function Protect-CommandLine {
     return $masked
 }
 
+function ConvertTo-PSLiteral {
+    <#
+        A value as a single-quoted PowerShell string literal for remediation commands users copy and paste.
+        Every character PowerShell accepts as a single quote (' and the typographic quotes U+2018-U+201B) is
+        doubled, so the value always stays one argument.
+    #>
+    param([AllowNull()][object]$Value)
+    return "'" + ("$Value" -replace "([\u0027\u2018\u2019\u201A\u201B])", '$1$1') + "'"
+}
+
+function ConvertTo-WqlString {
+    <# A value escaped for use inside a single-quoted WQL string (backslash and quote escaped with a backslash). #>
+    param([AllowNull()][object]$Value)
+    return ("$Value" -replace '\\', '\\' -replace "'", "\'")
+}
+
 function Invoke-Redact {
     param([string]$Text)
     if (-not $script:RedactMode -or -not $Text) { return $Text }
@@ -1705,7 +1721,7 @@ function Compare-Baseline {
                     -RuleId "AIH-BASE-NEW-SERVICE" -Key "$($svc.Name)" `
                     -Title "New Service: $($svc.Name)" `
                     -Description "Service '$($svc.DisplayName)' ($($svc.Name)) was not present in the baseline. Path: '$($svc.Path)'." `
-                    -Remediation "Verify this service is legitimate: Get-Service '$($svc.Name)' | Format-List *" `
+                    -Remediation "Verify this service is legitimate: Get-Service $(ConvertTo-PSLiteral $svc.Name) | Format-List *" `
                     -Details @{ Name = $svc.Name; Path = $svc.Path; Account = $svc.Account; BaselineDate = $old.Timestamp } `
                     -MITRE @("T1543.003")
             }
@@ -1718,7 +1734,7 @@ function Compare-Baseline {
                     -RuleId "AIH-BASE-NEW-ACCOUNT" -Key "$($acct.Name)" `
                     -Title "New Local Account: $($acct.Name)" `
                     -Description "Account '$($acct.Name)' did not exist in the baseline from $baselineWhen. Unauthorized account creation is a strong compromise indicator." `
-                    -Remediation "If unexpected, disable immediately: Disable-LocalUser -Name '$($acct.Name)'" `
+                    -Remediation "If unexpected, disable immediately: Disable-LocalUser -Name $(ConvertTo-PSLiteral $acct.Name)" `
                     -Details @{ Name = $acct.Name; Enabled = $acct.Enabled; BaselineDate = $old.Timestamp } `
                     -MITRE @("T1136.001")
             }
@@ -1731,7 +1747,7 @@ function Compare-Baseline {
                     -RuleId "AIH-BASE-NEW-AUTORUN" -Key "$($run.Key)\$($run.Name)" `
                     -Title "New Autorun Entry: $($run.Name)" `
                     -Description "Autorun entry '$($run.Name)' at '$($run.Key)' was not present in the baseline. Value: '$($run.Value)'." `
-                    -Remediation "If unexpected, remove: Remove-ItemProperty -Path '$($run.Key)' -Name '$($run.Name)'" `
+                    -Remediation "If unexpected, remove: Remove-ItemProperty -Path $(ConvertTo-PSLiteral $run.Key) -Name $(ConvertTo-PSLiteral $run.Name)" `
                     -Details @{ Key = $run.Key; Name = $run.Name; Value = $run.Value; BaselineDate = $old.Timestamp } `
                     -MITRE @("T1547.001")
             }
@@ -1751,7 +1767,7 @@ function Compare-Baseline {
                         -RuleId "AIH-BASE-NEW-TASK" -Key "$taskKey" `
                         -Title "New Scheduled Task: $taskKey" `
                         -Description "Scheduled task '$taskKey' was not present in the baseline from $baselineWhen. Actions: '$signature'." `
-                        -Remediation "If unexpected, disable it: Disable-ScheduledTask -TaskName '$($task.Name)' -TaskPath '$($task.Path)'" `
+                        -Remediation "If unexpected, disable it: Disable-ScheduledTask -TaskName $(ConvertTo-PSLiteral $task.Name) -TaskPath $(ConvertTo-PSLiteral $task.Path)" `
                         -Details @{ TaskName = $task.Name; TaskPath = $task.Path; Actions = $signature; BaselineDate = $old.Timestamp } `
                         -MITRE @("T1053.005")
                 } elseif ($oldTasks[$taskKey] -ne $signature) {
@@ -1759,7 +1775,7 @@ function Compare-Baseline {
                         -RuleId "AIH-BASE-TASK-ACTION-CHANGED" -Key "$taskKey" `
                         -Title "Scheduled Task Action Changed: $taskKey" `
                         -Description "The actions of scheduled task '$taskKey' changed since the baseline from $baselineWhen. Before: '$($oldTasks[$taskKey])'. Now: '$signature'." `
-                        -Remediation "Verify the new action is legitimate. If not, disable the task: Disable-ScheduledTask -TaskName '$($task.Name)' -TaskPath '$($task.Path)'" `
+                        -Remediation "Verify the new action is legitimate. If not, disable the task: Disable-ScheduledTask -TaskName $(ConvertTo-PSLiteral $task.Name) -TaskPath $(ConvertTo-PSLiteral $task.Path)" `
                         -Details @{ TaskName = $task.Name; TaskPath = $task.Path; OldActions = $oldTasks[$taskKey]; NewActions = $signature; BaselineDate = $old.Timestamp } `
                         -MITRE @("T1053.005")
                 }
@@ -1785,7 +1801,7 @@ function Compare-Baseline {
                                 -RuleId "AIH-BASE-NEW-EXCLUSION" -Key "$($et.Type)|$value" `
                                 -Title "New Defender Exclusion ($($et.Type)): $value" `
                                 -Description "Defender exclusion '$value' ($($et.Type)) was not present in the baseline from $baselineWhen. Attackers add exclusions to hide malware from scanning." `
-                                -Remediation "If you didn't add it, remove it: Remove-MpPreference -$($et.Param) '$value'" `
+                                -Remediation "If you didn't add it, remove it: Remove-MpPreference -$($et.Param) $(ConvertTo-PSLiteral $value)" `
                                 -Details @{ ExclusionType = $et.Type; Value = $value; BaselineDate = $old.Timestamp } `
                                 -MITRE @("T1562.001")
                         }
@@ -1797,11 +1813,11 @@ function Compare-Baseline {
         # Items added to the baseline later: compared only when the baseline has them, so older baselines keep working
         $extraSets = @(
             @{ Prop = "AdminGroupMembers"; RuleId = "AIH-BASE-NEW-ADMIN"; Severity = "CRITICAL"; MITRE = "T1098"
-               Title = "New Administrators Member: {0}"; What = "Account '{0}' was added to the local Administrators group after the baseline"; Fix = "If unexpected, remove it: Remove-LocalGroupMember -SID 'S-1-5-32-544' -Member '{0}'" }
+               Title = "New Administrators Member: {0}"; What = "Account '{0}' was added to the local Administrators group after the baseline"; Fix = "If unexpected, remove it: Remove-LocalGroupMember -SID 'S-1-5-32-544' -Member {0}" }
             @{ Prop = "StartupItems"; RuleId = "AIH-BASE-NEW-STARTUP-ITEM"; Severity = "WARNING"; MITRE = "T1547.001"
-               Title = "New Startup Folder Item: {0}"; What = "'{0}' was added to a Startup folder after the baseline"; Fix = "If unexpected, delete the file: Remove-Item -LiteralPath '{0}'" }
+               Title = "New Startup Folder Item: {0}"; What = "'{0}' was added to a Startup folder after the baseline"; Fix = "If unexpected, delete the file: Remove-Item -LiteralPath {0}" }
             @{ Prop = "RootCertificates"; RuleId = "AIH-BASE-NEW-ROOT-CERT"; Severity = "WARNING"; MITRE = "T1553.004"
-               Title = "New Trusted Root Certificate: {0}"; What = "Root certificate {0} was added to the machine's trusted root store after the baseline (Windows also adds public roots automatically when it first meets them; check the issuer)"; Fix = "Inspect it: Get-ChildItem Cert:\LocalMachine\Root | Where-Object Thumbprint -eq '{0}' | Format-List *" }
+               Title = "New Trusted Root Certificate: {0}"; What = "Root certificate {0} was added to the machine's trusted root store after the baseline (Windows also adds public roots automatically when it first meets them; check the issuer)"; Fix = "Inspect it: Get-ChildItem Cert:\LocalMachine\Root | Where-Object Thumbprint -eq {0} | Format-List *" }
             @{ Prop = "IfeoDebuggers"; RuleId = "AIH-BASE-NEW-IFEO-DEBUGGER"; Severity = "CRITICAL"; MITRE = "T1546.012"
                Title = "New IFEO Debugger: {0}"; What = "An Image File Execution Options debugger was set after the baseline: {0}"; Fix = "Review HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options" }
             @{ Prop = "WmiSubscriptions"; RuleId = "AIH-BASE-NEW-WMI-SUBSCRIPTION"; Severity = "WARNING"; MITRE = "T1546.003"
@@ -1813,11 +1829,11 @@ function Compare-Baseline {
             foreach ($item in @($current.($set.Prop))) {
                 if ("$item".ToLowerInvariant() -in $known) { continue }
                 switch ($set.RuleId) {
-                    "AIH-BASE-NEW-ADMIN" { Add-Finding -Severity "CRITICAL" -Category "Baseline" -RuleId "AIH-BASE-NEW-ADMIN" -Key "$item" -Title ($set.Title -f $item) -Description (($set.What -f $item) + " from $baselineWhen.") -Remediation ($set.Fix -f $item) -MITRE @($set.MITRE) }
-                    "AIH-BASE-NEW-STARTUP-ITEM" { Add-Finding -Severity "WARNING" -Category "Baseline" -RuleId "AIH-BASE-NEW-STARTUP-ITEM" -Key "$item" -Title ($set.Title -f (Split-Path "$item" -Leaf)) -Description (($set.What -f $item) + " from $baselineWhen.") -Remediation ($set.Fix -f $item) -MITRE @($set.MITRE) }
-                    "AIH-BASE-NEW-ROOT-CERT" { Add-Finding -Severity "WARNING" -Category "Baseline" -RuleId "AIH-BASE-NEW-ROOT-CERT" -Key "$item" -Title ($set.Title -f $item) -Description (($set.What -f $item) + " from $baselineWhen.") -Remediation ($set.Fix -f $item) -MITRE @($set.MITRE) }
-                    "AIH-BASE-NEW-IFEO-DEBUGGER" { Add-Finding -Severity "CRITICAL" -Category "Baseline" -RuleId "AIH-BASE-NEW-IFEO-DEBUGGER" -Key "$item" -Title ($set.Title -f $item) -Description (($set.What -f $item) + " (baseline from $baselineWhen).") -Remediation ($set.Fix -f $item) -MITRE @($set.MITRE) }
-                    "AIH-BASE-NEW-WMI-SUBSCRIPTION" { Add-Finding -Severity "WARNING" -Category "Baseline" -RuleId "AIH-BASE-NEW-WMI-SUBSCRIPTION" -Key "$item" -Title ($set.Title -f $item) -Description (($set.What -f $item) + " from $baselineWhen.") -Remediation ($set.Fix -f $item) -MITRE @($set.MITRE) }
+                    "AIH-BASE-NEW-ADMIN" { Add-Finding -Severity "CRITICAL" -Category "Baseline" -RuleId "AIH-BASE-NEW-ADMIN" -Key "$item" -Title ($set.Title -f $item) -Description (($set.What -f $item) + " from $baselineWhen.") -Remediation ($set.Fix -f (ConvertTo-PSLiteral $item)) -MITRE @($set.MITRE) }
+                    "AIH-BASE-NEW-STARTUP-ITEM" { Add-Finding -Severity "WARNING" -Category "Baseline" -RuleId "AIH-BASE-NEW-STARTUP-ITEM" -Key "$item" -Title ($set.Title -f (Split-Path "$item" -Leaf)) -Description (($set.What -f $item) + " from $baselineWhen.") -Remediation ($set.Fix -f (ConvertTo-PSLiteral $item)) -MITRE @($set.MITRE) }
+                    "AIH-BASE-NEW-ROOT-CERT" { Add-Finding -Severity "WARNING" -Category "Baseline" -RuleId "AIH-BASE-NEW-ROOT-CERT" -Key "$item" -Title ($set.Title -f $item) -Description (($set.What -f $item) + " from $baselineWhen.") -Remediation ($set.Fix -f (ConvertTo-PSLiteral $item)) -MITRE @($set.MITRE) }
+                    "AIH-BASE-NEW-IFEO-DEBUGGER" { Add-Finding -Severity "CRITICAL" -Category "Baseline" -RuleId "AIH-BASE-NEW-IFEO-DEBUGGER" -Key "$item" -Title ($set.Title -f $item) -Description (($set.What -f $item) + " (baseline from $baselineWhen).") -Remediation ($set.Fix -f (ConvertTo-PSLiteral $item)) -MITRE @($set.MITRE) }
+                    "AIH-BASE-NEW-WMI-SUBSCRIPTION" { Add-Finding -Severity "WARNING" -Category "Baseline" -RuleId "AIH-BASE-NEW-WMI-SUBSCRIPTION" -Key "$item" -Title ($set.Title -f $item) -Description (($set.What -f $item) + " from $baselineWhen.") -Remediation ($set.Fix -f (ConvertTo-PSLiteral $item)) -MITRE @($set.MITRE) }
                 }
             }
         }

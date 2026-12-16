@@ -415,7 +415,7 @@ function Invoke-NetworkChecks {
                     -RuleId "AIH-NET-PAC-URL" -Key "$pacUrl" `
                     -Title "Proxy Auto-Config (PAC) URL Set: $pacUrl" `
                     -Description "$($src.Scope) setting '$($src.Path)' points the browser proxy configuration at the PAC script '$pacUrl'.$(if ($src.Policy) { ' It is delivered by policy, which is common in corporate networks.' }) A PAC script decides which proxy each request goes through, so adware and banking trojans use it to intercept traffic.$(if ($pacSeverity -eq 'CRITICAL') { ' The script is a local file, a raw IP address or in a user-writable location, which is typical of malware.' })" `
-                    -Remediation "If you didn't configure this, turn off 'Use setup script' in Settings > Network & Internet > Proxy, or remove it: Remove-ItemProperty -Path '$($src.Path)' -Name AutoConfigURL" `
+                    -Remediation "If you didn't configure this, turn off 'Use setup script' in Settings > Network & Internet > Proxy, or remove it: Remove-ItemProperty -Path $(ConvertTo-PSLiteral $src.Path) -Name AutoConfigURL" `
                     -Details @{ Path = $src.Path; AutoConfigURL = $pacUrl; FromPolicy = $src.Policy } `
                     -MITRE @("T1090", "T1557")
             } catch {
