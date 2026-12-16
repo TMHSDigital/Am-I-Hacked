@@ -712,6 +712,52 @@ function Resolve-ModuleSelection {
     return [PSCustomObject]@{ Skip = @($skip); Unknown = $unknown; Valid = $valid }
 }
 
+function Test-Config {
+    <#
+        Checks a merged config against the defaults: unknown keys (typos), values of the wrong type and
+        suppression entries that can never match. Wrong-typed values are reset to the default so a typo
+        cannot abort or silently disable a check. Returns the problems found as strings.
+    #>
+    param($Config, $Defaults)
+    $problems = [System.Collections.Generic.List[string]]::new()
+    $known = @($Defaults.PSObject.Properties.Name)
+    foreach ($prop in @($Config.PSObject.Properties)) {
+        if ($prop.Name -in $known) { continue }
+        # "Did you mean": a known key sharing all but the last few characters (TrustedCompany -> TrustedCompanies)
+        $stem = $prop.Name.Substring(0, [Math]::Max([Math]::Min(6, $prop.Name.Length), $prop.Name.Length - 3))
+        $match = $known | Where-Object { $_.StartsWith($stem, [StringComparison]::OrdinalIgnoreCase) } | Select-Object -First 1
+        $problems.Add("Unknown key '$($prop.Name)' is ignored$(if ($match) { " (did you mean '$match'?)" })")
+        $Config.PSObject.Properties.Remove($prop.Name)
+    }
+    foreach ($name in $known) {
+        $default = $Defaults.$name
+        $value = $Config.$name
+        $ok = $true
+        if ($default -is [int]) {
+            $n = 0
+            $ok = ($null -ne $value -and -not ($value -is [bool]) -and [int]::TryParse("$value", [ref]$n) -and $n -ge 0)
+            if ($ok) { $Config.$name = $n }
+        } elseif ($default -is [string]) {
+            $ok = ($null -eq $value -or $value -is [string])
+        } elseif ($default -is [array]) {
+            $ok = ($null -ne $value -and ($value -is [array] -or $value -is [System.Collections.IList]))
+        } elseif ($default -is [PSCustomObject]) {
+            $ok = ($value -is [PSCustomObject])
+        }
+        if (-not $ok) {
+            $problems.Add("'$name' has an invalid value ($(if ($null -eq $value) { 'null' } else { "$value" })); using the default")
+            $Config.$name = $default
+        }
+    }
+    foreach ($sup in @($Config.Suppressions)) {
+        if ($null -eq $sup) { continue }
+        if (-not "$($sup.pattern)" -and -not "$($sup.rule)") {
+            $problems.Add("A suppression entry without 'rule' or 'pattern' never matches: $($sup | ConvertTo-Json -Compress)")
+        }
+    }
+    return $problems.ToArray()
+}
+
 # Detection-rule lists: user entries are added to the built-in rules (remove built-ins with RemoveDefaults).
 # Every other key, trust lists included, is replaced by the user's value when present.
 $script:AdditiveConfigKeys = @("SuspiciousParentChild", "SuspiciousTempExtensions", "BackdoorPorts")
@@ -762,22 +808,6 @@ function Merge-Config {
     return $merged
 }
 
-function New-DefaultConfig {
-    param([string]$Path = "")
-    if (-not $Path) {
-        $repoRoot = Split-Path $PSScriptRoot -Parent
-        $Path = Join-Path $repoRoot "config\config.json"
-    }
-
-    $dir = Split-Path $Path -Parent
-    if (-not (Test-Path $dir)) {
-        New-Item -ItemType Directory -Path $dir -Force | Out-Null
-    }
-
-    $config = Get-DefaultConfig
-    $config | ConvertTo-Json -Depth 5 | Set-Content $Path -Encoding UTF8
-    Write-Status "Default config written to $Path" -Color Green
-}
 
 # ── Utility Functions ────────────────────────────────────────────────────────
 

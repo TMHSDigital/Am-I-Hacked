@@ -313,7 +313,7 @@ Copy the example config and edit it for your environment:
 Copy-Item config/config.example.json config/config.json
 ```
 
-Then edit `config/config.json` (gitignored, so API keys stay local):
+Then edit `config/config.json` (gitignored, so API keys stay local). It must be plain JSON: the comments below are for illustration, and Windows PowerShell 5.1 rejects comments and trailing commas. Unknown keys and wrong-typed values are reported and ignored; a file that cannot be parsed makes the scan INCOMPLETE.
 
 ```jsonc
 {

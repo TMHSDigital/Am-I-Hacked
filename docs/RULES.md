@@ -165,3 +165,4 @@ This file is checked by `tests/Invoke-MockScan.ps1`: every rule ID in the code m
 | `AIH-GEN-NO-BASELINE` | INFO | No Baseline Found | — |
 | `AIH-GEN-SIGNATURES-DEGRADED` | WARNING | Signature Verification Degraded | — |
 | `AIH-GEN-MODULE-ERROR` | INFO | Module Error | module name |
+| `AIH-GEN-CONFIG-INVALID` | INFO | Config File Problems | `config.json` |

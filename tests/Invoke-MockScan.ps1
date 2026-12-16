@@ -286,6 +286,13 @@ try {
                 @($ruleMerged.BackdoorPorts) -notcontains 4444 -and @($ruleMerged.BackdoorPorts).Count -eq @($defaultCfg.BackdoorPorts).Count - 1 -and
                 @($ruleMerged.TrustedPorts).Count -eq 1)
     Assert-True $mergeOk "Detection-rule lists extend the built-ins, RemoveDefaults drops built-ins, trust lists are replaced" "chains=$(@($ruleMerged.SuspiciousParentChild).Count) ext=$(@($ruleMerged.SuspiciousTempExtensions) -join ',') ports=$(@($ruleMerged.BackdoorPorts) -join ',')"
+    $badCfg = Merge-Config -Defaults (Get-DefaultConfig) -UserConfig ('{ "TrustedCompany": ["x"], "AccountMaxAgeDays": "seven", "MaxVTLookups": "4", "TrustedPorts": 8080, "Suppressions": [{ "key": "x" }], "maxvtlookups2": 1 }' | ConvertFrom-Json)
+    $badProblems = @(Test-Config -Config $badCfg -Defaults (Get-DefaultConfig))
+    $cfgOk = ($badProblems.Count -eq 5 -and ($badProblems -join "|") -match "Unknown key 'TrustedCompany'.*did you mean 'TrustedCompanies'" -and
+              $badCfg.AccountMaxAgeDays -eq (Get-DefaultConfig).AccountMaxAgeDays -and $badCfg.MaxVTLookups -eq 4 -and
+              @($badCfg.TrustedPorts).Count -eq @((Get-DefaultConfig).TrustedPorts).Count -and -not $badCfg.PSObject.Properties["TrustedCompany"])
+    Assert-True $cfgOk "Test-Config reports unknown keys, wrong types and never-matching suppressions, and falls back to defaults" ($badProblems -join " | ")
+    Assert-True (@(Test-Config -Config (Get-DefaultConfig) -Defaults (Get-DefaultConfig)).Count -eq 0) "The built-in defaults pass Test-Config"
     $fallbackLines = @(Get-ChildItem "$repoRoot\modules" -Filter "Check-*.ps1" | Select-String -Pattern 'if \(\$script:Config\.\w+\) \{[^}]*\} else \{')
     Assert-True ($fallbackLines.Count -eq 0) "No module contains literal fallback values for config keys" (($fallbackLines | ForEach-Object { "$($_.Filename):$($_.LineNumber)" }) -join ", ")
 
@@ -1105,6 +1112,21 @@ try {
         try { $roSummary = ($roText -split "---AMIHACKED-SUMMARY-JSON---")[-1].Trim() | ConvertFrom-Json } catch {}
         Assert-True ($roExit -eq 3 -and @($roSummary.checkErrors) -contains "Output/JSON export" -and $roText -notmatch "JSON export saved") "A JSON export that cannot be written is reported, not announced as saved, and exits 3" "exit=$roExit errors=$(@($roSummary.checkErrors) -join ',')"
         Assert-True (@(Get-ChildItem $roDir -Filter "*.tmp-*" -Force).Count -eq 0) "A failed write leaves no temporary file behind"
+
+        Write-TestHeader "Config Load Failures"
+        $cfgDir = Join-Path $testTempDir "reports_cfg"
+        New-Item -ItemType Directory -Path $cfgDir -Force | Out-Null
+        $brokenCfg = Join-Path $testTempDir "broken_config.json"
+        '{ "MaxVTLookups": 4, }' | Set-Content $brokenCfg -Encoding UTF8
+        $cfgResults = foreach ($cfgCase in @($brokenCfg, (Join-Path $testTempDir "no_such_config.json"))) {
+            $cfgOut = & "$repoRoot\AmIHacked.ps1" -OutputPath $cfgDir -ConfigPath $cfgCase -Offline -CIMode -SkipModules Processes,Network,Accounts,FileSystem,DefenseEvasion,Baseline *>&1
+            $cfgExit = $LASTEXITCODE
+            $cfgSummary = $null
+            try { $cfgSummary = (($cfgOut -join "`n") -split "---AMIHACKED-SUMMARY-JSON---")[-1].Trim() | ConvertFrom-Json } catch {}
+            ($cfgExit -eq 3 -and @($cfgSummary.checkErrors) -contains "Config/config.json")
+        }
+        Assert-True ($PSVersionTable.PSVersion.Major -ge 6 -or $cfgResults[0]) "A config.json that cannot be parsed makes the scan INCOMPLETE (exit 3)"
+        Assert-True ($cfgResults[1]) "An explicit -ConfigPath that does not exist makes the scan INCOMPLETE (exit 3)"
 
         Write-TestHeader "Documented CI Summary Recipe"
         # Exactly the recipe in README.md / CLAUDE.md: 2>&1 capture, split on the delimiter

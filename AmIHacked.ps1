@@ -149,13 +149,26 @@ if ($script:RedactMode) {
 # ── Load Config (silent — summary printed after banner) ──────────────────────
 
 $script:Config = Get-DefaultConfig
+$configProblems = @()
 if (Test-Path $ConfigPath) {
     try {
         $script:Config = Merge-Config -Defaults $script:Config -UserConfig (Read-JsonFile $ConfigPath)
+        $configProblems = @(Test-Config -Config $script:Config -Defaults (Get-DefaultConfig))
     } catch {
-        Write-Warning (Invoke-Redact "Failed to parse config at '$ConfigPath': $_. Using built-in defaults.")
+        # The whole file is ignored (suppressions, API keys, trust lists): record it, so the run ends INCOMPLETE
         $script:Config = Get-DefaultConfig
+        Add-CheckError -Module "Config" -Check "config.json" -Reason "Could not parse '$ConfigPath' ($_). Built-in defaults were used. Note: Windows PowerShell 5.1 does not accept comments or trailing commas in JSON."
     }
+} elseif ($PSBoundParameters.ContainsKey("ConfigPath")) {
+    Add-CheckError -Module "Config" -Check "config.json" -Reason "-ConfigPath '$ConfigPath' does not exist. Built-in defaults were used."
+}
+if ($configProblems.Count -gt 0) {
+    foreach ($cp in $configProblems) { Write-Warning (Invoke-Redact "config.json: $cp") }
+    Add-Finding -Severity "INFO" -Category "General" -RuleId "AIH-GEN-CONFIG-INVALID" -Key "config.json" `
+        -Title "Config File Problems" `
+        -Description "config.json has $($configProblems.Count) problem(s), each ignored or replaced by the default: $($configProblems -join '; ')" `
+        -Remediation "Fix the listed keys in config.json (see the options table in README.md)." `
+        -Details @{ Problems = $configProblems }
 }
 
 # Every CIM query in this run (orchestrator, helpers and modules) gives up after CimTimeoutSeconds
