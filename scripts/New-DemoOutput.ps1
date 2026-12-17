@@ -463,7 +463,7 @@ for ($i = 0; $i -lt $svgLines.Count; $i++) {
 }
 [void]$sb.AppendLine("</g>")
 [void]$sb.AppendLine("</svg>")
-[IO.File]::WriteAllText((Join-Path $repoRoot "assets\demo.svg"), $sb.ToString(), $utf8)
+[IO.File]::WriteAllText((Join-Path $repoRoot "assets\demo.svg"), $sb.ToString().Replace("`r`n", "`n"), $utf8)
 
 Remove-Item -LiteralPath $WorkPath -Recurse -Force
 Write-Host "Run 1: $($firstLines.Count) lines ($crit critical, $warn warnings, $info info). Run 2: exit code $($second.exitCode)."
