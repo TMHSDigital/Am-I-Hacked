@@ -22,7 +22,7 @@
     Path to config.json for whitelists and API keys. Defaults to .\config\config.json
     Copy config\config.example.json to config\config.json to customize.
 .PARAMETER Offline
-    Disable all API calls (VirusTotal, AbuseIPDB). Rely purely on local heuristics.
+    Disable VirusTotal and AbuseIPDB calls and reverse-DNS lookups. Rely purely on local heuristics.
 .PARAMETER BaselinePath
     Path to a previous baseline JSON for diff comparison. Without it, baseline_latest.json in
     -OutputPath is used when present.
@@ -30,8 +30,9 @@
     SHA-256 of the baseline file, as printed by -CreateBaseline. If the baseline's hash differs,
     it is not used and a WARNING is raised.
 .PARAMETER CompareTo
-    A previous -ExportJson file. Findings are marked New or Unchanged against it (by rule ID and key), and the
-    findings that disappeared are listed as Resolved, in the console, the HTML report, the JSON export and the CI summary.
+    A previous -ExportJson file. Findings are matched against it by rule ID and key: new ones get a NEW badge in the
+    HTML report, the console, report and CI summary show new/unchanged/resolved counts, and the JSON export marks each
+    finding's Change and lists the Resolved findings. An unreadable file makes the scan INCOMPLETE.
 .PARAMETER CreateBaseline
     Export a baseline snapshot of the current system state. Run this on a known-clean system first.
     Refused when the same scan found CRITICAL findings, unless -Force is given.
@@ -49,7 +50,8 @@
 .PARAMETER CIMode
     Machine-friendly mode for CI pipelines and AI agents (Claude Code, Cursor, etc.).
     Suppresses the ASCII banner and browser auto-open, auto-enables -Redact,
-    prints a JSON summary to stdout, and exits with a structured code (0=clean, 1=warnings, 2=critical).
+    prints a JSON summary to stdout, and exits with a structured code (0=clean, 1=warnings, 2=critical,
+    3=incomplete: a check could not run).
 .NOTES
     Author: TM Hospitality Strategies / Am I Hacked Project
     License: MIT
