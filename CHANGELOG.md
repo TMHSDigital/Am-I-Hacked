@@ -7,20 +7,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [0.7.0] - 2026-12-16
 
 ### Breaking changes
-- **Exit code 3 (INCOMPLETE)** -- when a module crashes, a data source cannot be queried, a CIM query times out or `config.json` cannot be read, the verdict is INCOMPLETE and `-CIMode` exits with 3 instead of reporting CLEAN. CI callers that treated any non-zero code as "threat found" should handle 3 separately; the reasons are in `checkErrors` in the summary (#34, #52)
+- **Exit code 3 (INCOMPLETE)** -- when a module crashes, a data source cannot be queried, a CIM query times out or `config.json` cannot be read, the verdict is INCOMPLETE and `-CIMode` exits with 3 instead of reporting CLEAN. So do a `-ConfigPath` that does not exist, a `-CompareTo` file that cannot be read and an output file that cannot be written. Scans without admin rights usually end INCOMPLETE too, because the Security event log cannot be read. CI callers that treated any non-zero code as "threat found" should handle 3 separately; the reasons are in `checkErrors` in the summary (#34, #52)
 - **`TrustedIPs` is empty by default** -- the old defaults were whole cloud-provider ranges that anyone can rent addresses in. Add only ranges you control
-- **Narrower trust lists** -- `ProcessWhitelist` names skip the signature check only when the process runs from the Windows or Program Files folders; `TrustedAppDirs` entries match a folder directly under Program Files or your AppData folders, never part of a path and never inside temp folders; signers are trusted only when the certificate's CN or O equals a `TrustedCompanies` entry. Re-check your `TrustedAppDirs` (for example `"Programs\\Python"` instead of `"Python"`)
+- **Narrower trust lists** -- `ProcessWhitelist` names skip the signature check only when the process runs from the Windows or Program Files folders; `TrustedAppDirs` entries match a folder directly under Program Files or your AppData folders, never part of a path and never inside temp folders; signers are trusted only when the certificate's CN or O equals a `TrustedCompanies` entry. Re-check your `TrustedAppDirs`: `"Python"` still matches `%LOCALAPPDATA%\Programs\Python\…`, but no longer `C:\Python312` or a folder of that name deeper in a path
 - **`-CreateBaseline` refuses a scan with CRITICAL findings** unless `-Force` is given, and the baseline records the verdict of the scan that created it (#59)
 - **Detection-rule lists in `config.json` add to the built-ins** -- `SuspiciousParentChild`, `SuspiciousTempExtensions` and `BackdoorPorts` entries are merged with the built-in rules instead of replacing them; use the new `RemoveDefaults` key to drop a built-in entry (#51)
 
 ### Added
-- **`-CompareTo`** -- show which findings are new, gone or unchanged since a previous JSON export (#61)
+- **`-CompareTo`** -- compare with a previous JSON export: NEW badges and new/resolved counts in the report, counts in the console and the CI summary (`changes`), and each finding's `Change` plus the `Resolved` list in the JSON export (#61)
 - **Report search box**, a coverage section listing checks that could not run, and a collapsed Suppressed section with each entry's reason (#83, #53)
 - **Partial results** -- an interrupted scan writes `AmIHacked_<timestamp>_partial.json` with the findings so far (#76)
 - **Config validation** -- unknown keys (with a did-you-mean), wrong types and suppressions that can never match are reported (`AIH-GEN-CONFIG-INVALID`) (#52)
-- **Machine-readable outputs** carry `SchemaVersion` and `Verdict`; the CI summary lists the files written and `suppressedCritical`; SARIF rule text comes from `docs/RULES.md` (#60, #53)
+- **Machine-readable outputs** carry `SchemaVersion` and `Verdict`; the CI summary adds `incomplete`, `checkErrors`, `exports` (the files written), `changes` and `suppressedCritical`; the JSON export adds `CheckErrors`, `SuppressedFindings` and `Resolved`; SARIF rule text comes from `docs/RULES.md` (#60, #53)
 - **More baseline coverage** -- Administrators members, Startup folder items, IFEO debuggers, WMI subscriptions and root certificates are baselined (#62); changed services, changed Run values and re-enabled accounts are flagged, as are baselines that cannot be read
 - **`CimTimeoutSeconds`** -- every CIM query is bounded (default 60 s) (#44)
+- **20 new rule IDs**, 121 in total (see `docs/RULES.md`)
 - **New checks** -- Defender, event log and root-store states that cannot be read are reported instead of passing; unknown roots in the policy and current-user stores; listeners on LAN addresses and common ports held by unsigned programs; an elevated scan warns when its own files can be changed by non-administrators (`AIH-GEN-TOOL-FOLDER-WRITABLE`)
 
 ### Changed
