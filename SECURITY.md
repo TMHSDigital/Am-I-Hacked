@@ -4,8 +4,9 @@
 
 | Version | Supported |
 |---------|-----------|
+| 0.7.x   | Yes       |
 | 0.6.x   | Yes       |
-| 0.5.x   | Yes       |
+| 0.5.x   | No        |
 | 0.4.x   | No        |
 | 0.3.x   | No        |
 | < 0.3   | No        |
@@ -15,15 +16,15 @@
 **Am I Hacked?** is a local, read-only security assessment tool. It does not expose network services, store data remotely, or run as a persistent agent. Vulnerabilities in scope include:
 
 - False negatives that would cause a genuinely compromised system to report as clean (detection logic bugs)
-- Code execution bugs — scenarios where running the tool on a compromised system could allow the attacker to escalate or persist via the tool itself
+- Code execution bugs: running the tool on a compromised system lets the attacker escalate or persist through the tool itself
 - Insecure handling of API keys or user-supplied config that leaks credentials
 - Report injection — malicious finding data that executes code when the HTML report is opened
 
 Out of scope:
 
-- False positives (legitimate software flagged as suspicious) — open a [False Positive report](https://github.com/TMHSDigital/Am-I-Hacked/issues/new?template=false_positive.md) instead
+- False positives (legitimate software flagged as suspicious). Open a [False Positive report](https://github.com/TMHSDigital/Am-I-Hacked/issues/new?template=false_positive.md) instead
 - Issues requiring physical access to the machine being scanned
-- Findings about the user's own environment surfaced by the tool (that's the point)
+- Findings the tool reports about the machine it scans
 
 ## Reporting a Vulnerability
 
@@ -42,7 +43,7 @@ Use GitHub's [private vulnerability reporting](https://github.com/TMHSDigital/Am
 |-----------|--------|
 | Acknowledgement | Within 48 hours |
 | Initial assessment | Within 5 business days |
-| Fix or mitigation | Depends on severity — critical issues prioritized |
+| Fix or mitigation | Depends on severity; critical issues first |
 | Public disclosure | Coordinated with reporter after fix is released |
 
-We follow responsible disclosure and will credit reporters in the release notes unless anonymity is requested.
+We coordinate disclosure with the reporter and credit reporters in the release notes unless they ask to stay anonymous.
