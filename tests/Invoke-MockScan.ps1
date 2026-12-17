@@ -1867,7 +1867,8 @@ try {
             $ovSummary = $null
             try { $ovSummary = ((@($ovOut | ForEach-Object { "$_" }) -join "`n") -split "---AMIHACKED-SUMMARY-JSON---")[-1].Trim() | ConvertFrom-Json } catch {}
             $ovJson = Get-ChildItem $wfDir -Filter "AmIHacked_*.json" | Select-Object -First 1
-            $ovFinding = if ($ovJson) { @((Get-Content $ovJson.FullName -Raw | ConvertFrom-Json).Findings | Where-Object { $_.RuleId -eq "AIH-GEN-TOOL-FOLDER-WRITABLE" }) } else { @() }
+            # @() around the whole if: assigning an if unrolls a one-item array, and a lone PSCustomObject has no Count on 5.1
+            $ovFinding = @(if ($ovJson) { (Get-Content $ovJson.FullName -Raw | ConvertFrom-Json).Findings | Where-Object { $_.RuleId -eq "AIH-GEN-TOOL-FOLDER-WRITABLE" } })
             Assert-True ($ovExit -eq 3 -and $ovSummary.verdict -eq "INCOMPLETE" -and @($ovSummary.checkErrors) -contains "General/Tool folder" -and $ovFinding.Count -eq 1) "With -AllowWritableToolFolder the scan runs, reports the writable files and ends INCOMPLETE" "exit=$ovExit verdict=$($ovSummary.verdict) findings=$($ovFinding.Count)"
         } elseif (-not $adminNow) {
             Assert-True ($wfExit -ne 4 -and $wfText -match "---AMIHACKED-SUMMARY-JSON---" -and $wfText -notmatch "Not scanning") "A scan without elevation is not stopped by the writable-folder check" "exit=$wfExit"
