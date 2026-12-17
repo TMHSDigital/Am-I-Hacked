@@ -17,7 +17,7 @@ Rule IDs are a stable contract: they are not renamed once released. Titles may c
 ]
 ```
 
-An entry matches when every field it sets matches (`pattern` against the title, `rule` against the rule ID, `key` against the key). `key` on its own suppresses nothing. Matching is case-insensitive and supports `*` and `?`. Keys are redacted together with the rest of the output in `-Redact` / `-CIMode`, so write suppressions against the keys your runs actually show.
+An entry matches when every field it sets matches (`pattern` against the title, `rule` against the rule ID, `key` against the key). `key` on its own suppresses nothing. Matching is case-insensitive and supports `*` and `?`. Suppressions are matched against the real (unredacted) title and key, so the same entry works with and without `-Redact` / `-CIMode`. Write keys with your real user name and paths, not the masked form shown in redacted output.
 
 Findings from modules that do not set a rule ID get `CUSTOM-<CATEGORY>-<TITLE>`, built from the title text before the first `:` or `(`.
 
