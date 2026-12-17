@@ -109,7 +109,7 @@ if ($script:NonInteractive) {
 $script:RedactMap = @{}
 $script:SuppressedCount = 0
 
-$script:Version = "0.6.0"
+$script:Version = "0.7.0"
 
 # ── Helpers (loaded first) ───────────────────────────────────────────────────
 

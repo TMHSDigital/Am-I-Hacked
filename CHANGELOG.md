@@ -4,6 +4,55 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.7.0] - 2026-12-16
+
+### Breaking changes
+- **Exit code 3 (INCOMPLETE)** -- when a module crashes, a data source cannot be queried, a CIM query times out or `config.json` cannot be read, the verdict is INCOMPLETE and `-CIMode` exits with 3 instead of reporting CLEAN. CI callers that treated any non-zero code as "threat found" should handle 3 separately; the reasons are in `checkErrors` in the summary (#34, #52)
+- **`TrustedIPs` is empty by default** -- the old defaults were whole cloud-provider ranges that anyone can rent addresses in. Add only ranges you control
+- **Narrower trust lists** -- `ProcessWhitelist` names skip the signature check only when the process runs from the Windows or Program Files folders; `TrustedAppDirs` entries match a folder directly under Program Files or your AppData folders, never part of a path and never inside temp folders; signers are trusted only when the certificate's CN or O equals a `TrustedCompanies` entry. Re-check your `TrustedAppDirs` (for example `"Programs\\Python"` instead of `"Python"`)
+- **`-CreateBaseline` refuses a scan with CRITICAL findings** unless `-Force` is given, and the baseline records the verdict of the scan that created it (#59)
+- **Detection-rule lists in `config.json` add to the built-ins** -- `SuspiciousParentChild`, `SuspiciousTempExtensions` and `BackdoorPorts` entries are merged with the built-in rules instead of replacing them; use the new `RemoveDefaults` key to drop a built-in entry (#51)
+
+### Added
+- **`-CompareTo`** -- show which findings are new, gone or unchanged since a previous JSON export (#61)
+- **Report search box**, a coverage section listing checks that could not run, and a collapsed Suppressed section with each entry's reason (#83, #53)
+- **Partial results** -- an interrupted scan writes `AmIHacked_<timestamp>_partial.json` with the findings so far (#76)
+- **Config validation** -- unknown keys (with a did-you-mean), wrong types and suppressions that can never match are reported (`AIH-GEN-CONFIG-INVALID`) (#52)
+- **Machine-readable outputs** carry `SchemaVersion` and `Verdict`; the CI summary lists the files written and `suppressedCritical`; SARIF rule text comes from `docs/RULES.md` (#60, #53)
+- **More baseline coverage** -- Administrators members, Startup folder items, IFEO debuggers, WMI subscriptions and root certificates are baselined (#62); changed services, changed Run values and re-enabled accounts are flagged, as are baselines that cannot be read
+- **`CimTimeoutSeconds`** -- every CIM query is bounded (default 60 s) (#44)
+- **New checks** -- Defender, event log and root-store states that cannot be read are reported instead of passing; unknown roots in the policy and current-user stores; listeners on LAN addresses and common ports held by unsigned programs; an elevated scan warns when its own files can be changed by non-administrators (`AIH-GEN-TOOL-FOLDER-WRITABLE`)
+
+### Changed
+- Reports, exports and baselines are readable only by the current user, Administrators and SYSTEM
+- Command lines stored in findings have passwords, tokens and keys masked (#47)
+- A trusted reverse-DNS name lowers a connection finding only when the name resolves back to the same address; BITS and update URLs are matched by host
+- The temp-folder scan walks whole trees (bounded at 50,000 files per folder) and trusts no folder names inside temp
+- Built-in local accounts are recognised by RID, so renamed or localized Administrator accounts are handled
+- Values in copy-paste remediation commands are quoted as PowerShell literals
+- Console output shows control characters as `\uXXXX`
+- Started from 32-bit PowerShell on 64-bit Windows, the scan relaunches under the 64-bit host (#64)
+- VirusTotal and AbuseIPDB lookups have timeouts and failures are reported; `-Offline` skips reverse DNS (#43, #46)
+- Autorun and task command lines are classified by one rule table; Run keys include WOW6432Node and policy keys (#55, #57)
+
+### Fixed
+- `-CIMode` summary is written to the success stream, so the documented `2>&1` capture works (#33)
+- A failing check section no longer stops the rest of its module (#35)
+- Suppressions match the unredacted title and key (#37); redaction replaces whole tokens only and covers 8.3 profile paths and verbose output (#38, #39)
+- Output files that could not be written are reported instead of announced (#45); dates are ISO 8601 and JSON has no BOM on every PowerShell (#48); baselines and config are read as UTF-8 (#66)
+- Auto-compare reads `baseline_latest.json` from `-OutputPath` (#41); progress bar stays in range during baseline compare (#36)
+- Raw-IP BITS targets in full URLs are detected (#42); system paths come from the environment instead of `C:` (#49); Known Folder locations of Desktop, Documents and Downloads are scanned (#65)
+- Each temp and credential folder is walked once (#40, #63); invariant culture for identifier case conversion (#68); Administrators members with unresolvable SIDs are listed (#67)
+- `RunAsPPL = 2` counts as LSA protection (#79); reused parent PIDs are ignored (#78); prompt-tool init lines in profiles are no longer flagged (#80); module-error findings group with their module (#77)
+- The example config matches the built-in defaults (#50)
+
+### Security
+- Security hardening of detection logic, remediation commands, console output and output file permissions. Details are in the advisories listed in the release notes.
+
+### Internal
+- Tests for every module's detections, trust helpers, report escaping and baseline comparison (#70-#75, #84); CI runs the harness on PowerShell 5.1 and 7 in separate steps, once per change, with job timeouts, a pinned PSScriptAnalyzer and bug-class analyzer warnings as failures (#69, #85, #86, #87); Dependabot for actions
+- Docs drift fixed in README, CONTRIBUTING, SECURITY.md and issue templates (#88); dead code removed (#81)
+
 ## [0.6.0] - 2026-11-22
 
 ### Added
