@@ -24,7 +24,7 @@
 }
 *{box-sizing:border-box}
 html{background:var(--bg);scroll-padding-top:4rem;-webkit-text-size-adjust:100%}
-body{margin:0;color:var(--fg);font:400 1rem/1.62 var(--ui)}
+body{margin:0;background:var(--bg);color:var(--fg);font:400 1rem/1.62 var(--ui)}
 a{color:var(--cyan);text-underline-offset:.18em}
 a:hover{color:var(--hi)}
 :focus-visible{outline:2px solid var(--yel);outline-offset:2px}
