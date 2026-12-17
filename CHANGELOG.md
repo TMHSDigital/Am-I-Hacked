@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Security
 - **Elevated scans refuse files non-administrators can change** -- when the window is elevated and the scripts, modules or config the scan would load can be changed by a non-administrator account, the scan prints those paths and exits with code 4 before loading anything else. `-AllowWritableToolFolder` scans anyway, records `AIH-GEN-TOOL-FOLDER-WRITABLE` and ends INCOMPLETE. A writable baseline is still only a WARNING. The quick start now installs to `C:\Program Files\Am-I-Hacked` (#90)
+- **The cached Microsoft root list is verified before it is trusted** -- the authroot CTL that decides which root certificates count as part of the Microsoft root program must carry a valid signature that chains to a Microsoft root, and its roots are read from the list's structure instead of by pattern matching. A list that fails is not trusted and is reported as CRITICAL (`AIH-DE-AUTHROOT-CTL-INVALID`, 122 rules in total) (#91)
 
 ### Fixed
 - The summary rows of the `-CIMode` verdict box were one column short of its border (#92)

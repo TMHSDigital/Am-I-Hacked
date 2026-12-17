@@ -1390,15 +1390,120 @@ function Select-MpExclusion {
     return @($Values | Where-Object { $_ -and "$_" -notmatch '^N/A:' })
 }
 
+function Read-DerElement {
+    <# One DER element at $Offset: its Tag, where its content starts, its Length, and End (the offset after it). Throws when malformed. #>
+    param([byte[]]$Bytes, [int]$Offset)
+    if ($Offset + 2 -gt $Bytes.Length) { throw "DER element truncated at offset $Offset" }
+    $start = $Offset + 2
+    [long]$len = $Bytes[$Offset + 1]
+    if ($len -ge 0x80) {
+        $n = [int]($len -band 0x7F)
+        if ($n -lt 1 -or $n -gt 4 -or $start + $n -gt $Bytes.Length) { throw "Bad DER length at offset $Offset" }
+        $len = 0
+        for ($i = 0; $i -lt $n; $i++) { $len = $len * 256 + $Bytes[$start + $i] }
+        $start += $n
+    }
+    if ($start + $len -gt $Bytes.Length) { throw "DER element at offset $Offset runs past the end" }
+    return [PSCustomObject]@{ Tag = [int]$Bytes[$Offset]; Start = $start; Length = [int]$len; End = $start + [int]$len }
+}
+
+function Get-DerChild {
+    <# The elements directly inside a constructed DER element (as returned by Read-DerElement). #>
+    param([byte[]]$Bytes, $Parent)
+    $children = [System.Collections.Generic.List[object]]::new()
+    $p = $Parent.Start
+    while ($p -lt $Parent.End) {
+        $e = Read-DerElement $Bytes $p
+        $children.Add($e)
+        $p = $e.End
+    }
+    return $children.ToArray()
+}
+
+function Test-AuthRootCtl {
+    <#
+        Checks a cached authroot CTL (the EncodedCtl registry value) before its thumbprints are trusted: it must be a
+        signed CMS whose signature verifies, whose signer chains to a Microsoft root pinned here (not merely one in the
+        machine's root store, which an attacker with admin rights can add to), and whose content is a certificate trust
+        list (OID 1.3.6.1.4.1.311.10.1) of SHA-1 subjects. Returns Valid, Thumbprints (upper-case hex) and Problem.
+    #>
+    param([byte[]]$EncodedCtl)
+    $microsoftRoots = @(
+        "3B1EFD3A66EA28B16697394703A72CA340A05BD5",  # Microsoft Root Certificate Authority 2010 (signs the CTL as of 2026)
+        "8F43288AD272F3103B6FB1428485EA3014C0BCFE",  # Microsoft Root Certificate Authority 2011
+        "73A5E64A3BFF8316FF0EDCCC618A906E4EAE4D74",  # Microsoft RSA Root Certificate Authority 2017
+        "999A64C37FF47D9FAB95F14769891460EEC4C3C5",  # Microsoft ECC Root Certificate Authority 2017
+        "CDD4EEAE6000AC7F40C3802C171E30148030C072",  # Microsoft Root Certificate Authority
+        "A43489159A520F0D93D032CCAF37E7FE20A8B419"   # Microsoft Root Authority
+    )
+    $result = [PSCustomObject]@{ Valid = $false; Thumbprints = @(); Problem = "" }
+    try {
+        Add-Type -AssemblyName System.Security -ErrorAction SilentlyContinue
+        $cms = New-Object System.Security.Cryptography.Pkcs.SignedCms
+        $cms.Decode($EncodedCtl)
+    } catch {
+        $result.Problem = "it is not a signed CMS message ($($_.Exception.Message.Trim()))"
+        return $result
+    }
+    if ($cms.ContentInfo.ContentType.Value -ne "1.3.6.1.4.1.311.10.1") {
+        $result.Problem = "its content is not a certificate trust list (content type $($cms.ContentInfo.ContentType.Value))"
+        return $result
+    }
+    if ($cms.SignerInfos.Count -ne 1 -or -not $cms.SignerInfos[0].Certificate) {
+        $result.Problem = "it does not have exactly one signer with an embedded certificate"
+        return $result
+    }
+    try {
+        $cms.CheckSignature($true)
+    } catch {
+        $result.Problem = "its signature does not verify ($($_.Exception.Message.Trim()))"
+        return $result
+    }
+    $chain = New-Object System.Security.Cryptography.X509Certificates.X509Chain
+    $chain.ChainPolicy.RevocationMode = [System.Security.Cryptography.X509Certificates.X509RevocationMode]::NoCheck
+    # The pinned thumbprint below decides trust, so an unknown root is allowed here; signature errors still fail the build
+    $chain.ChainPolicy.VerificationFlags = [System.Security.Cryptography.X509Certificates.X509VerificationFlags]"AllowUnknownCertificateAuthority, IgnoreNotTimeValid"
+    $chain.ChainPolicy.ExtraStore.AddRange($cms.Certificates)
+    $built = $chain.Build($cms.SignerInfos[0].Certificate)
+    $top = $chain.ChainElements[$chain.ChainElements.Count - 1].Certificate
+    if (-not $built -or $top.Thumbprint -notin $microsoftRoots) {
+        $result.Problem = "its signer '$($cms.SignerInfos[0].Certificate.Subject)' does not chain to a Microsoft root (the chain ends at '$($top.Subject)')"
+        return $result
+    }
+
+    # CertificateTrustList ::= SEQUENCE { version?, subjectUsage SEQUENCE, listIdentifier?, sequenceNumber?, thisUpdate,
+    #   nextUpdate?, subjectAlgorithm SEQUENCE, trustedSubjects SEQUENCE OF SEQUENCE { subjectIdentifier OCTET STRING, ... }, [0] extensions? }
+    try {
+        $c = $cms.ContentInfo.Content
+        $ctlSeq = Read-DerElement $c 0
+        $seqs = @(Get-DerChild $c $ctlSeq | Where-Object { $_.Tag -eq 0x30 })
+        if ($ctlSeq.Tag -ne 0x30 -or $seqs.Count -lt 3) { throw "no list of trusted subjects" }
+        $algOid = @(Get-DerChild $c $seqs[1])[0]
+        if ($algOid.Tag -ne 0x06 -or [System.BitConverter]::ToString($c, $algOid.Start, $algOid.Length) -ne "2B-0E-03-02-1A") { throw "subjects are not identified by SHA-1 thumbprint" }
+        $thumbprints = foreach ($subject in @(Get-DerChild $c $seqs[2])) {
+            $id = @(Get-DerChild $c $subject)[0]
+            if ($id.Tag -eq 0x04 -and $id.Length -eq 20) { [System.BitConverter]::ToString($c, $id.Start, 20).Replace("-", "") }
+        }
+        $result.Thumbprints = @($thumbprints)
+        if ($result.Thumbprints.Count -eq 0) { throw "no trusted subjects" }
+    } catch {
+        $result.Problem = "its trust list could not be read ($($_.Exception.Message.Trim()))"
+        $result.Thumbprints = @()
+        return $result
+    }
+    $result.Valid = $true
+    return $result
+}
+
 function Get-TrustedRootThumbprints {
     <#
         Thumbprints of roots that Windows itself distributes or that an enterprise deployed:
-        - the Microsoft Trusted Root Program list cached in the authroot CTL (AuthRoot\AutoUpdate\EncodedCtl);
-          SHA-1 subject identifiers appear in it as 20-byte OCTET STRINGs (04 14 ...)
+        - the Microsoft Trusted Root Program list cached in the authroot CTL (AuthRoot\AutoUpdate\EncodedCtl),
+          only when Test-AuthRootCtl verifies its Microsoft signature
         - the LocalMachine\AuthRoot store
         - Group Policy / enterprise roots (in PolicyThumbprints, kept apart from the trusted set)
         - legacy Windows roots that are not in the CTL
-        FromCtl is false when the CTL is not cached, so callers can fall back to a coarser check.
+        FromCtl is false when the CTL is not cached or does not verify; CtlProblem says why a cached CTL was rejected.
     #>
     $set = @{}
     foreach ($t in @(
@@ -1409,17 +1514,21 @@ function Get-TrustedRootThumbprints {
     )) { $set[$t] = "Windows" }
 
     $fromCtl = $false
+    $ctlProblem = ""
+    $ctl = $null
     try {
         $ctl = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\SystemCertificates\AuthRoot\AutoUpdate' -ErrorAction Stop).EncodedCtl
-        if ($ctl -and $ctl.Length -gt 22) {
-            $hex = [System.BitConverter]::ToString([byte[]]$ctl).Replace('-', '')
-            foreach ($m in [regex]::Matches($hex, '0414([0-9A-F]{40})')) {
-                if ($m.Index % 2 -eq 0) { $set[$m.Groups[1].Value] = "CTL" }
-            }
-            $fromCtl = $true
-        }
     } catch {
         Write-Verbose "authroot CTL not available: $_"
+    }
+    if ($ctl) {
+        $ctlCheck = Test-AuthRootCtl ([byte[]]$ctl)
+        if ($ctlCheck.Valid) {
+            foreach ($t in $ctlCheck.Thumbprints) { $set[$t] = "CTL" }
+            $fromCtl = $true
+        } else {
+            $ctlProblem = $ctlCheck.Problem
+        }
     }
 
     try {
@@ -1438,7 +1547,7 @@ function Get-TrustedRootThumbprints {
         Get-ChildItem $gpoPath -ErrorAction SilentlyContinue | ForEach-Object { $policy[$_.PSChildName.ToUpperInvariant()] = "Enterprise" }
     }
 
-    return [PSCustomObject]@{ Thumbprints = $set; PolicyThumbprints = $policy; FromCtl = $fromCtl }
+    return [PSCustomObject]@{ Thumbprints = $set; PolicyThumbprints = $policy; FromCtl = $fromCtl; CtlProblem = $ctlProblem }
 }
 
 function Get-CertDisplayName {

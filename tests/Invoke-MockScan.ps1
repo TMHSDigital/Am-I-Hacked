@@ -581,6 +581,54 @@ try {
         Assert-True ($trustedRoots.Thumbprints.ContainsKey("8F43288AD272F3103B6FB1428485EA3014C0BCFE")) "Windows default root is on the trusted root list (authroot CTL)"
     }
 
+    Write-TestHeader "Authroot CTL Verification"
+    Assert-True (-not (Test-AuthRootCtl ([byte[]](1..64))).Valid) "Bytes that are not a signed CMS message are not accepted as the authroot CTL"
+    $realCtl = $null
+    try { $realCtl = [byte[]](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\SystemCertificates\AuthRoot\AutoUpdate' -ErrorAction Stop).EncodedCtl } catch { Write-Verbose "No cached authroot CTL: $_" }
+    if ($realCtl) {
+        $ctlCheck = Test-AuthRootCtl $realCtl
+        Assert-True ($ctlCheck.Valid -and $ctlCheck.Thumbprints.Count -gt 100 -and $ctlCheck.Thumbprints -contains "8F43288AD272F3103B6FB1428485EA3014C0BCFE") "The cached authroot CTL verifies against a Microsoft root and its roots are read from the list structure" "valid=$($ctlCheck.Valid) roots=$($ctlCheck.Thumbprints.Count) problem=$($ctlCheck.Problem)"
+        # One changed byte in the signed list
+        $tamperedCtl = [byte[]]$realCtl.Clone()
+        $mid = [int]($tamperedCtl.Length / 2)
+        $tamperedCtl[$mid] = $tamperedCtl[$mid] -bxor 0xFF
+        $tamperedCheck = Test-AuthRootCtl $tamperedCtl
+        Assert-True (-not $tamperedCheck.Valid -and @($tamperedCheck.Thumbprints).Count -eq 0 -and $tamperedCheck.Problem) "An edited authroot CTL is rejected and none of its entries are returned" "valid=$($tamperedCheck.Valid) problem=$($tamperedCheck.Problem)"
+        # The same list, re-signed by a self-made root that copies a Microsoft root's name
+        Add-Type -AssemblyName System.Security
+        $realCms = New-Object System.Security.Cryptography.Pkcs.SignedCms
+        $realCms.Decode($realCtl)
+        $fakeRoot = [System.Security.Cryptography.X509Certificates.CertificateRequest]::new("CN=Microsoft Root Certificate Authority 2010, O=Microsoft Corporation", [System.Security.Cryptography.RSA]::Create(2048), [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1).CreateSelfSigned([DateTimeOffset]::Now.AddDays(-1), [DateTimeOffset]::Now.AddDays(1))
+        $fakeCms = New-Object System.Security.Cryptography.Pkcs.SignedCms ((New-Object System.Security.Cryptography.Pkcs.ContentInfo ((New-Object System.Security.Cryptography.Oid "1.3.6.1.4.1.311.10.1"), $realCms.ContentInfo.Content)), $false)
+        $fakeCms.ComputeSignature((New-Object System.Security.Cryptography.Pkcs.CmsSigner $fakeRoot))
+        $fakeCheck = Test-AuthRootCtl $fakeCms.Encode()
+        Assert-True (-not $fakeCheck.Valid -and $fakeCheck.Problem -match "does not chain to a Microsoft root") "A CTL signed by a look-alike root is rejected" "valid=$($fakeCheck.Valid) problem=$($fakeCheck.Problem)"
+
+        # Registry read mocked to return the edited list: its entries are not trusted, and the problem is reported
+        $authRootStore = New-Object System.Security.Cryptography.X509Certificates.X509Store("AuthRoot", "LocalMachine")
+        $authRootStore.Open("ReadOnly")
+        $storeThumbprints = @($authRootStore.Certificates | ForEach-Object Thumbprint)
+        $authRootStore.Close()
+        $ctlOnly = @($ctlCheck.Thumbprints | Where-Object { $_ -notin $storeThumbprints }) | Select-Object -First 1
+        function Get-ItemProperty {
+            [CmdletBinding()] param([Parameter(Position = 0)][string[]]$Path, [Parameter(Position = 1)][string[]]$Name)
+            if ("$Path" -like "*AuthRoot\AutoUpdate*") { return [PSCustomObject]@{ EncodedCtl = $tamperedCtl } }
+            Microsoft.PowerShell.Management\Get-ItemProperty @PSBoundParameters
+        }
+        try { $tamperedRoots = Get-TrustedRootThumbprints } finally { Remove-Item Function:\Get-ItemProperty }
+        Assert-True (-not $tamperedRoots.FromCtl -and $tamperedRoots.CtlProblem -and (-not $ctlOnly -or -not $tamperedRoots.Thumbprints.ContainsKey($ctlOnly))) "With an edited cached CTL, its roots are not trusted and the problem is returned" "FromCtl=$($tamperedRoots.FromCtl) problem=$($tamperedRoots.CtlProblem)"
+    } else {
+        Write-Host "  [SKIP] No cached authroot CTL on this machine" -ForegroundColor Yellow
+    }
+
+    # The module raises the CRITICAL finding when the CTL does not verify
+    . "$repoRoot\modules\Check-DefenseEvasion.ps1"
+    function Get-TrustedRootThumbprints { [PSCustomObject]@{ Thumbprints = @{}; PolicyThumbprints = @{}; FromCtl = $false; CtlProblem = "its signature does not verify (mock)" } }
+    $script:Findings = [System.Collections.ArrayList]::new()
+    try { Invoke-DefenseEvasionChecks *> $null } finally { Remove-Item Function:\Get-TrustedRootThumbprints; . "$repoRoot\lib\Helpers.ps1" }
+    $ctlHits = @($script:Findings | Where-Object { $_.RuleId -eq "AIH-DE-AUTHROOT-CTL-INVALID" })
+    Assert-True ($ctlHits.Count -eq 1 -and $ctlHits[0].Severity -eq "CRITICAL" -and $ctlHits[0].Description -match "mock") "A cached CTL that fails verification is reported as CRITICAL" "$($ctlHits.Count) findings"
+
     Write-TestHeader "Proxy Configuration"
     Assert-True ((Get-PacUrlSeverity "http://wpad.corp.example.com/proxy.pac") -eq "WARNING" -and (Get-PacUrlSeverity "http://wpad.corp.example.com/proxy.pac" $true) -eq "INFO") "PAC URL on a host name is WARNING (INFO when set by policy)"
     Assert-True ((Get-PacUrlSeverity "file:///C:/Users/a/AppData/x.pac") -eq "CRITICAL" -and (Get-PacUrlSeverity "http://203.0.113.9/p.pac" $true) -eq "CRITICAL") "PAC URL from a local file or raw IP is CRITICAL"

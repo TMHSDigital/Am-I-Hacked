@@ -134,6 +134,7 @@ This file is checked by `tests/Invoke-MockScan.ps1`: every rule ID in the code m
 | `AIH-DE-ETW-AUTOLOGGER` | WARNING | ETW Autologger Disabled: … | autologger name |
 | `AIH-DE-TAMPER-PROTECTION` | WARNING | Tamper Protection Not Fully Enabled | — |
 | `AIH-DE-PS-PROFILE` | WARNING | Suspicious PowerShell Profile: … | profile path |
+| `AIH-DE-AUTHROOT-CTL-INVALID` | CRITICAL | Cached Microsoft Root List Fails Verification | `AuthRoot\AutoUpdate\EncodedCtl` |
 | `AIH-DE-UNKNOWN-ROOT-CA` | WARNING | Unknown Root CA: … | certificate thumbprint |
 | `AIH-DE-UNKNOWN-USER-ROOT-CA` | WARNING | Root CA in User Store: … | thumbprint |
 | `AIH-DE-POLICY-ROOT-CA` | varies | Root CA Deployed by Policy: … | thumbprint |

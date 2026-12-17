@@ -424,7 +424,16 @@ function Invoke-DefenseEvasionChecks {
             $trustedRoots = Get-TrustedRootThumbprints
             $partOfDomain = $false
             try { $partOfDomain = [bool](Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).PartOfDomain } catch { Write-Verbose "Domain membership unknown: $_" }
-            if (-not $trustedRoots.FromCtl) {
+            if ($trustedRoots.CtlProblem) {
+                # Windows writes this value only from Windows Update, signed by Microsoft: a list that does not verify was changed
+                Add-Finding -Severity "CRITICAL" -Category "DefenseEvasion" `
+                    -RuleId "AIH-DE-AUTHROOT-CTL-INVALID" -Key "AuthRoot\AutoUpdate\EncodedCtl" `
+                    -Title "Cached Microsoft Root List Fails Verification" `
+                    -Description "Windows' cached copy of the Microsoft trusted root list (HKLM\SOFTWARE\Microsoft\SystemCertificates\AuthRoot\AutoUpdate, value EncodedCtl) is not a valid Microsoft-signed list: $($trustedRoots.CtlProblem). Windows only writes this value from Windows Update, so it was most likely changed by someone with administrator rights, for example to make a rogue root certificate look like part of the Microsoft root program. None of its entries were trusted in this scan: only the AuthRoot store and roots built into Windows count as known." `
+                    -Remediation "Export the value for investigation, then delete it so Windows downloads a fresh signed list from Windows Update: reg export `"HKLM\SOFTWARE\Microsoft\SystemCertificates\AuthRoot\AutoUpdate`" authroot-autoupdate.reg; reg delete `"HKLM\SOFTWARE\Microsoft\SystemCertificates\AuthRoot\AutoUpdate`" /v EncodedCtl /f. Review every root certificate this scan reports, and find out who has administrator access." `
+                    -Details @{ Problem = $trustedRoots.CtlProblem } `
+                    -MITRE @("T1553.004")
+            } elseif (-not $trustedRoots.FromCtl) {
                 # Roots are judged by thumbprint only; a certificate's name is chosen by whoever made it
                 Write-Status "Microsoft trusted root list (authroot CTL) not cached; only the AuthRoot store and built-in roots count as known." -Color DarkGray
             }
