@@ -49,9 +49,9 @@ Copy-Item -Path (Join-Path $repoRoot "lib\*.ps1") -Destination (Join-Path $WorkP
 
 $mainPath = Join-Path $WorkPath "AmIHacked.ps1"
 $main = [IO.File]::ReadAllText($mainPath)
-$main = [regex]::Replace($main, '\$isAdmin = \(\[Security\.Principal\.WindowsPrincipal\][\s\S]*?Administrator\r?\n\)', '$isAdmin = $true')
-$main = [regex]::Replace($main, 'if \(\$isAdmin\) \{(\r?\n\s+\$codePaths)', 'if ($false) {$1')
-if ($main -notmatch '\$isAdmin = \$true' -or $main -notmatch 'if \(\$false\) \{') {
+$main = [regex]::Replace($main, '\$runningElevated = \(\[Security\.Principal\.WindowsPrincipal\][\s\S]*?Administrator\r?\n\)', '$runningElevated = $true')
+$main = [regex]::Replace($main, 'if \(\$runningElevated\) \{(\r?\n\s+\$codePaths)', 'if ($false) {$1')
+if ($main -notmatch '\$runningElevated = \$true' -or $main -notmatch 'if \(\$false\) \{') {
     throw "Could not patch the demo copy of AmIHacked.ps1: the admin check changed. Update the patterns in this script."
 }
 [IO.File]::WriteAllText($mainPath, $main, $utf8Bom)

@@ -142,7 +142,8 @@ function Get-NonAdminWriter {
     return @($writers | Sort-Object -Unique)
 }
 
-$isAdmin = ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
+# Not $isAdmin: lib\Helpers.ps1 sets $script:IsAdmin when it loads, and variable names are case-insensitive
+$runningElevated = ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
     [Security.Principal.WindowsBuiltInRole]::Administrator
 )
 
@@ -151,7 +152,7 @@ $isAdmin = ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIde
 # writable one is reported, not refused, because a baseline written by an elevated scan is owned by its own user.
 $writableCode = @()
 $writableBaseline = @()
-if ($isAdmin) {
+if ($runningElevated) {
     $codePaths = @($PSScriptRoot, (Join-Path $PSScriptRoot "lib"), (Join-Path $PSScriptRoot "modules"), (Join-Path $PSScriptRoot "config")) +
         @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter "*.ps1" -File -ErrorAction SilentlyContinue | ForEach-Object FullName) +
         @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot "lib"), (Join-Path $PSScriptRoot "modules") -Filter "*.ps1" -File -ErrorAction SilentlyContinue | ForEach-Object FullName) +
@@ -266,7 +267,8 @@ $PSDefaultParameterValues["Get-CimInstance:OperationTimeoutSec"] = $cimTimeout
 
 # ── Admin Check ──────────────────────────────────────────────────────────────
 
-# $isAdmin, $writableCode and $writableBaseline were set before lib\Helpers.ps1 was loaded (see the top of this script)
+# $runningElevated, $writableCode and $writableBaseline were set before lib\Helpers.ps1 was loaded (see the top of this script)
+$isAdmin = $runningElevated
 $script:IsAdmin = $isAdmin
 
 # Writable code or config only gets here with -AllowWritableToolFolder: the scan ran anyway, so the verdict is INCOMPLETE

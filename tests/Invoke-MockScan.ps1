@@ -1624,6 +1624,13 @@ try {
         }
         $ciOutputStr = $ciOutput -join "`n"
 
+        Write-TestHeader "Admin Detection"
+        $harnessElevated = ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+        $expectedTag = if ($harnessElevated) { "[ADMIN]" } else { "[LIMITED]" }
+        $headerLine = @($ciOutput | ForEach-Object { "$_" } | Where-Object { $_ -match '^Am I Hacked\? v' }) | Select-Object -First 1
+        $notAdminNoted = ($ciOutputStr -match "Running without admin")
+        Assert-True ($headerLine -and $headerLine.Contains($expectedTag) -and $notAdminNoted -ne $harnessElevated) "The scan's admin detection matches the elevation it runs with (lib\Helpers.ps1 loading must not reset it)" "elevated=$harnessElevated header=$headerLine notAdminNoted=$notAdminNoted"
+
         Write-TestHeader "CIMode Verdict Box"
         $boxLines = @($ciOutput | ForEach-Object { "$_" } | Where-Object { $_ -match '^  [+|]' })
         $boxLengths = @($boxLines | ForEach-Object { $_.Length } | Sort-Object -Unique)
