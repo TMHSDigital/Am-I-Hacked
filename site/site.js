@@ -92,7 +92,6 @@
       row = el("button", "ln");
       row.type = "button";
       row.setAttribute("aria-pressed", "false");
-      row.setAttribute("aria-label", f.severity + ": " + f.title + ". Show the rule.");
       row.addEventListener("click", function () { showRule(f, row); });
     } else {
       row = el("span", "ln");

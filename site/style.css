@@ -70,7 +70,7 @@ h1{font:600 2.15rem/1.18 var(--ui);color:var(--hi);margin:0 0 1rem;letter-spacin
 .term pre{margin:0;padding:.9rem 0 1rem;font:.78rem/1.24 var(--mono);white-space:pre;overflow:auto;height:35rem;color:#cccccc;tab-size:4}
 .term pre .ln{display:block;padding:0 1.1rem}
 .term pre .ln.pending{visibility:hidden}
-.term pre button.ln{all:unset;display:block;padding:0 1.1rem;white-space:pre;cursor:pointer;width:100%;box-sizing:border-box}
+.term pre button.ln{all:unset;display:flex;align-items:center;min-height:24px;padding:0 1.1rem;white-space:pre;cursor:pointer;width:100%;box-sizing:border-box}
 .term pre button.ln:hover{background:#1a1a1a}
 .term pre button.ln:focus-visible{outline:1px solid var(--yel);outline-offset:-1px;background:#1a1a1a}
 .term pre button.ln[aria-pressed="true"]{background:#242424;box-shadow:inset 3px 0 0 var(--yel)}
@@ -187,6 +187,7 @@ footer nav{display:flex;flex-wrap:wrap;gap:1.2rem}
   h1{font-size:1.75rem}
   .term pre{font-size:.6rem;height:26rem}
   .term pre .ln,.term pre button.ln{padding:0 .6rem}
+  .term pre button.ln{min-height:24px}
   .mods,.shots{grid-template-columns:minmax(0,1fr)}
   table.t td.m,table.t th.m{white-space:normal}
 }
