@@ -52,6 +52,10 @@
     Suppresses the ASCII banner and browser auto-open, auto-enables -Redact,
     prints a JSON summary to stdout, and exits with a structured code (0=clean, 1=warnings, 2=critical,
     3=incomplete: a check could not run).
+.PARAMETER AllowWritableToolFolder
+    Scan even though this window is elevated and the scripts, modules or config the scan loads can be changed by
+    non-administrator accounts. Without it such a scan stops before loading anything and
+    exits with code 4. With it, the scan runs, and its verdict is INCOMPLETE because its own code cannot be trusted.
 .NOTES
     Author: TM Hospitality Strategies / Am I Hacked Project
     License: MIT
@@ -78,7 +82,8 @@ param(
     [switch]$ExportSarif,
     [switch]$VerboseOutput,
     [switch]$Redact,
-    [switch]$CIMode
+    [switch]$CIMode,
+    [switch]$AllowWritableToolFolder
 )
 
 # ── PSScriptRoot fallback (empty when invoked via powershell.exe -File) ────
@@ -112,6 +117,76 @@ $script:RedactMap = @{}
 $script:SuppressedCount = 0
 
 $script:Version = "0.7.0"
+
+# ── Elevated scan: refuse to load files that non-administrators can change ───
+# This runs before anything else is loaded: a check inside lib\Helpers.ps1 could be removed by whoever can edit that file.
+
+function Get-NonAdminWriter {
+    <#
+        Principals other than SYSTEM, Administrators and TrustedInstaller that can change a file or folder
+        (write, append/create, change permissions or take ownership), including a non-admin owner.
+    #>
+    param([string]$Path)
+    $trusted = @("S-1-5-18", "S-1-5-32-544", "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464", "S-1-3-0")
+    try { $acl = Get-Acl -LiteralPath $Path -ErrorAction Stop } catch { return @() }
+    $writers = @()
+    foreach ($ace in @($acl.Access)) {
+        if ("$($ace.AccessControlType)" -ne "Allow") { continue }
+        if ($ace.PropagationFlags -band [System.Security.AccessControl.PropagationFlags]::InheritOnly) { continue }
+        if (([int64]$ace.FileSystemRights -band 0xC0006) -eq 0) { continue }   # WriteData/CreateFiles, AppendData, ChangePermissions, TakeOwnership
+        $sid = try { $ace.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } catch { "$($ace.IdentityReference)" }
+        if ($sid -notin $trusted) { $writers += "$($ace.IdentityReference)" }
+    }
+    $ownerSid = try { (New-Object Security.Principal.NTAccount $acl.Owner).Translate([Security.Principal.SecurityIdentifier]).Value } catch { "" }
+    if ($ownerSid -and $ownerSid -notin $trusted) { $writers += "$($acl.Owner) (owner)" }
+    return @($writers | Sort-Object -Unique)
+}
+
+$isAdmin = ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
+    [Security.Principal.WindowsBuiltInRole]::Administrator
+)
+
+# Elevated: the code and config this run loads must not be changeable by non-administrators, or code running as the
+# normal user could change what runs as admin. The auto-compared baseline is data (and -BaselineHash pins it): a
+# writable one is reported, not refused, because a baseline written by an elevated scan is owned by its own user.
+$writableCode = @()
+$writableBaseline = @()
+if ($isAdmin) {
+    $codePaths = @($PSScriptRoot, (Join-Path $PSScriptRoot "lib"), (Join-Path $PSScriptRoot "modules"), (Join-Path $PSScriptRoot "config")) +
+        @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter "*.ps1" -File -ErrorAction SilentlyContinue | ForEach-Object FullName) +
+        @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot "lib"), (Join-Path $PSScriptRoot "modules") -Filter "*.ps1" -File -ErrorAction SilentlyContinue | ForEach-Object FullName) +
+        @($ConfigPath)
+    $writableCode = @(foreach ($lp in $codePaths | Where-Object { $_ -and (Test-Path -LiteralPath $_) }) {
+        $w = @(Get-NonAdminWriter $lp)
+        if ($w.Count -gt 0) { [PSCustomObject]@{ Path = $lp; Writers = $w -join ", " } }
+    })
+    $autoBaseline = Join-Path $OutputPath "baseline_latest.json"
+    if (Test-Path -LiteralPath $autoBaseline) {
+        $w = @(Get-NonAdminWriter $autoBaseline)
+        if ($w.Count -gt 0) { $writableBaseline = @([PSCustomObject]@{ Path = $autoBaseline; Writers = $w -join ", " }) }
+    }
+    if ($writableCode.Count -gt 0 -and -not $AllowWritableToolFolder) {
+        # lib\Helpers.ps1 (and its redaction) is not loaded yet: mask the identity here, as New-RedactMap does
+        $maskIdentity = {
+            param([string]$Text)
+            if (-not $script:RedactMode) { return $Text }
+            $masks = @()
+            if ($env:USERPROFILE) { $masks += , @($env:USERPROFILE, (Join-Path (Split-Path $env:USERPROFILE -Parent) "REDACTED-USER")) }
+            if ($env:USERNAME) { $masks += , @($env:USERNAME, "REDACTED-USER") }
+            if ($env:COMPUTERNAME) { $masks += , @($env:COMPUTERNAME, "REDACTED-PC") }
+            if ($env:USERDOMAIN -and $env:USERDOMAIN -ne $env:COMPUTERNAME) { $masks += , @($env:USERDOMAIN, "REDACTED-DOMAIN") }
+            foreach ($m in $masks) { $Text = $Text -replace ('(?<![A-Za-z0-9_])' + [regex]::Escape($m[0]) + '(?![A-Za-z0-9_])'), $m[1].Replace('$', '$$') }
+            return $Text
+        }
+        Write-Host "  [X] Not scanning: this window is elevated, and $($writableCode.Count) of the files and folders this scan would load can be changed by non-administrator accounts:" -ForegroundColor Red
+        foreach ($wl in $writableCode) { Write-Host (& $maskIdentity "      $($wl.Path)  [$($wl.Writers)]") -ForegroundColor Red }
+        Write-Host "      Anything running as one of those accounts could change what this scan runs as administrator, or what it reports." -ForegroundColor Yellow
+        Write-Host "      Copy the tool to a folder only administrators can change, from this elevated window, and run it from there:" -ForegroundColor Yellow
+        Write-Host (& $maskIdentity "        Copy-Item -Recurse '$($PSScriptRoot -replace "'", "''")' `"`$env:ProgramFiles\Am-I-Hacked`"") -ForegroundColor White
+        Write-Host "      Keep the config and baseline there too. To scan from here anyway, add -AllowWritableToolFolder (the result is then INCOMPLETE)." -ForegroundColor Yellow
+        exit 4
+    }
+}
 
 # ── Helpers (loaded first) ───────────────────────────────────────────────────
 
@@ -191,30 +266,27 @@ $PSDefaultParameterValues["Get-CimInstance:OperationTimeoutSec"] = $cimTimeout
 
 # ── Admin Check ──────────────────────────────────────────────────────────────
 
-$isAdmin = ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
-    [Security.Principal.WindowsBuiltInRole]::Administrator
-)
+# $isAdmin, $writableCode and $writableBaseline were set before lib\Helpers.ps1 was loaded (see the top of this script)
 $script:IsAdmin = $isAdmin
 
-# Elevated: everything this run loads (scripts, modules, config, the auto-compared baseline) must not be
-# changeable by non-administrators, or code running as the normal user could change what runs as admin
-if ($isAdmin) {
-    $loadedPaths = @($PSScriptRoot, (Join-Path $PSScriptRoot "lib"), (Join-Path $PSScriptRoot "modules"), (Join-Path $PSScriptRoot "config")) +
-        @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter "*.ps1" -File -ErrorAction SilentlyContinue | ForEach-Object FullName) +
-        @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot "lib"), (Join-Path $PSScriptRoot "modules") -Filter "*.ps1" -File -ErrorAction SilentlyContinue | ForEach-Object FullName) +
-        @($ConfigPath, (Join-Path $OutputPath "baseline_latest.json") | Where-Object { Test-Path -LiteralPath $_ })
-    $writable = @(foreach ($lp in $loadedPaths | Where-Object { $_ -and (Test-Path -LiteralPath $_) }) {
-        $w = @(Get-NonAdminWriter $lp)
-        if ($w.Count -gt 0) { [PSCustomObject]@{ Path = $lp; Writers = $w -join ", " } }
-    })
-    if ($writable.Count -gt 0) {
-        Add-Finding -Severity "WARNING" -Category "General" -RuleId "AIH-GEN-TOOL-FOLDER-WRITABLE" -Key "$PSScriptRoot" `
-            -Title "Scanner Files Writable by Non-Administrators" `
-            -Description "This scan runs as Administrator, but $($writable.Count) of the files and folders it loads (scripts, modules, config or baseline) can be changed by non-administrator accounts ($(($writable | Select-Object -First 3 | ForEach-Object { "$($_.Path): $($_.Writers)" }) -join '; ')). Anything running as that user could change what this scan runs or reports. Results are only as trustworthy as these files." `
-            -Remediation "Keep the tool in a folder only administrators can change, for example: Move-Item $(ConvertTo-PSLiteral $PSScriptRoot) 'C:\Program Files\Am-I-Hacked'. Pin baselines with -BaselineHash." `
-            -Details @{ WritablePaths = @($writable | ForEach-Object { "$($_.Path) [$($_.Writers)]" }) } `
-            -MITRE @("T1574")
+# Writable code or config only gets here with -AllowWritableToolFolder: the scan ran anyway, so the verdict is INCOMPLETE
+$writableLoaded = @($writableCode) + @($writableBaseline)
+if ($writableLoaded.Count -gt 0) {
+    $writableSummary = ($writableLoaded | Select-Object -First 3 | ForEach-Object { "$($_.Path): $($_.Writers)" }) -join '; '
+    $writableDescription = if ($writableCode.Count -gt 0) {
+        "This scan ran as Administrator with -AllowWritableToolFolder, although $($writableLoaded.Count) of the files and folders it loads (scripts, modules, config or baseline) can be changed by non-administrator accounts ($writableSummary). Anything running as that user could have changed what this scan ran or reported, so its results cannot be trusted."
+    } else {
+        "This scan runs as Administrator, but the baseline it compares against can be changed by non-administrator accounts ($writableSummary). Anything running as that user could edit or delete it to hide changes. Pin it with -BaselineHash so an edited baseline is detected."
     }
+    Add-Finding -Severity "WARNING" -Category "General" -RuleId "AIH-GEN-TOOL-FOLDER-WRITABLE" -Key "$PSScriptRoot" `
+        -Title "Scanner Files Writable by Non-Administrators" `
+        -Description $writableDescription `
+        -Remediation "Copy the tool to a folder only administrators can change, from an elevated window, and scan from there: Copy-Item -Recurse $(ConvertTo-PSLiteral $PSScriptRoot) `"`$env:ProgramFiles\Am-I-Hacked`". Pin baselines with -BaselineHash." `
+        -Details @{ WritablePaths = @($writableLoaded | ForEach-Object { "$($_.Path) [$($_.Writers)]" }) } `
+        -MITRE @("T1574")
+}
+if ($writableCode.Count -gt 0) {
+    Add-CheckError -Module "General" -Check "Tool folder" -Reason "Ran elevated with -AllowWritableToolFolder from files non-administrators can change; the scan's own code cannot be trusted."
 }
 
 if (-not $script:NonInteractive) {

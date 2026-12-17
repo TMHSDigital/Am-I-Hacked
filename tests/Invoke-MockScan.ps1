@@ -378,6 +378,10 @@ try {
     $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     $aclSids = @((Get-Acl -LiteralPath $aclFile).Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } | Sort-Object -Unique)
     Assert-True ((Get-Acl -LiteralPath $aclFile).AreAccessRulesProtected -and @($aclSids | Where-Object { $_ -notin @($me, "S-1-5-32-544", "S-1-5-18") }).Count -eq 0) "Output files are readable only by the current user, Administrators and SYSTEM" ($aclSids -join ", ")
+    # Get-NonAdminWriter lives in AmIHacked.ps1 (it runs before lib\Helpers.ps1 is loaded): load just that function
+    $mainAst = [System.Management.Automation.Language.Parser]::ParseFile("$repoRoot\AmIHacked.ps1", [ref]$null, [ref]$null)
+    $writerFn = $mainAst.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq "Get-NonAdminWriter" }, $false)
+    . ([scriptblock]::Create($writerFn.Extent.Text))
     Assert-True (@(Get-NonAdminWriter $testTempDir).Count -gt 0 -and @(Get-NonAdminWriter (Join-Path $env:SystemRoot "System32\kernel32.dll")).Count -eq 0) "Files a normal user can change are told apart from administrator-only system files"
 
     Write-TestHeader "Report Escaping And Copy Commands"
@@ -639,7 +643,7 @@ try {
     Assert-True ($sel.Unknown -contains "Netwrok" -and $sel.Skip -contains "Baseline" -and $sel.Skip -notcontains "Network") "Unknown -SkipModules names are reported"
     $sel = Resolve-ModuleSelection -Available $avail -SkipModules @("Network, Accounts")
     Assert-True ($sel.Skip -contains "Network" -and $sel.Skip -contains "Accounts" -and $sel.Unknown.Count -eq 0) "A comma-separated single string (powershell.exe -File) is split into names"
-    $listOut = & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File "$repoRoot\AmIHacked.ps1" -ListModules 2>&1 | Out-String
+    $listOut = & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -ListModules 2>&1 | Out-String
     Assert-True ($listOut -match "(?m)^Network\s+Network Indicators" -and $listOut -notmatch "AM I HACKED") "-ListModules prints module names and descriptions without scanning"
 
     Write-TestHeader "Hosts File Security Entries"
@@ -1385,7 +1389,7 @@ try {
     New-Item -ItemType Directory -Path $outputDir -Force | Out-Null
 
     try {
-        & "$repoRoot\AmIHacked.ps1" -OutputPath $outputDir -ExportJson -ExportSarif -Offline -CreateBaseline -Force -CIMode -SkipModules @() *>&1 | Out-Null
+        & "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $outputDir -ExportJson -ExportSarif -Offline -CreateBaseline -Force -CIMode -SkipModules @() *>&1 | Out-Null
     } catch {
         Write-Host "  [ERROR] Scan failed: $_" -ForegroundColor Red
     }
@@ -1545,7 +1549,7 @@ try {
         $secondOutputDir = Join-Path $testTempDir "reports2"
         New-Item -ItemType Directory -Path $secondOutputDir -Force | Out-Null
         try {
-            & "$repoRoot\AmIHacked.ps1" -OutputPath $secondOutputDir -Offline -CIMode -SkipModules @() *>&1 | Out-Null
+            & "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $secondOutputDir -Offline -CIMode -SkipModules @() *>&1 | Out-Null
         } catch {}
         $autoBaseline = Join-Path $secondOutputDir "baseline_latest.json"
         if (-not (Test-Path $autoBaseline)) {
@@ -1565,7 +1569,7 @@ try {
         $global:LASTEXITCODE = -1   # so a scan that never sets an exit code cannot pass on a stale one
         try {
             # *>&1 captures Write-Host (information stream) as well as errors
-            $ciOutput = & "$repoRoot\AmIHacked.ps1" -OutputPath $ciOutputDir -Offline -CIMode -ExportJson *>&1
+            $ciOutput = & "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $ciOutputDir -Offline -CIMode -ExportJson *>&1
             $ciExit = $LASTEXITCODE
         } catch {
             $ciExit = $LASTEXITCODE
@@ -1583,7 +1587,7 @@ try {
         Assert-True ($leaks.Count -eq 0) "CIMode output contains no username, computer name or domain" "$($leaks.Count) lines, e.g. $(($leaks | Select-Object -First 2) -join ' | ' -replace [regex]::Escape($env:USERNAME), '<user>')"
         $verboseDir = Join-Path $testTempDir "reports_verbose"
         New-Item -ItemType Directory -Path $verboseDir -Force | Out-Null
-        $verboseOut = & "$repoRoot\AmIHacked.ps1" -OutputPath $verboseDir -Offline -CIMode -VerboseOutput -Modules FileSystem -SkipModules Baseline *>&1
+        $verboseOut = & "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $verboseDir -Offline -CIMode -VerboseOutput -Modules FileSystem -SkipModules Baseline *>&1
         $verboseLines = @($verboseOut | Where-Object { $_ -is [System.Management.Automation.VerboseRecord] } | ForEach-Object { "$($_.Message)" })
         $verboseLeaks = @($verboseLines | Where-Object { $line = $_; @($identityValues | Where-Object { $line -match ('(?<![A-Za-z0-9_])' + [regex]::Escape($_) + '(?![A-Za-z0-9_-])') }).Count -gt 0 })
         Assert-True ($verboseLeaks.Count -eq 0) "Verbose output contains no username, computer name or domain under -CIMode" "$($verboseLeaks.Count) of $($verboseLines.Count) verbose lines"
@@ -1621,7 +1625,7 @@ try {
             CimCmdlets\Get-CimInstance -Namespace $Namespace -ClassName $ClassName
         }
         try {
-            $failOut = & "$repoRoot\AmIHacked.ps1" -OutputPath $failDir -Offline -CIMode -Modules Processes -SkipModules Baseline *>&1
+            $failOut = & "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $failDir -Offline -CIMode -Modules Processes -SkipModules Baseline *>&1
             $failExit = $LASTEXITCODE
         } finally {
             Remove-Item Function:\Get-CimInstance
@@ -1647,9 +1651,9 @@ try {
         $dnsDir = Join-Path $testTempDir "reports_dns"
         New-Item -ItemType Directory -Path $dnsDir -Force | Out-Null
         try {
-            & "$repoRoot\AmIHacked.ps1" -OutputPath $dnsDir -Offline -CIMode -Modules Network -SkipModules Baseline *>&1 | Out-Null
+            & "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $dnsDir -Offline -CIMode -Modules Network -SkipModules Baseline *>&1 | Out-Null
             $offlineCalls = $dnsProbe.Calls
-            & "$repoRoot\AmIHacked.ps1" -OutputPath $dnsDir -CIMode -Modules Network -SkipModules Baseline *>&1 | Out-Null
+            & "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $dnsDir -CIMode -Modules Network -SkipModules Baseline *>&1 | Out-Null
         } finally {
             Remove-Item Function:\Get-NetTCPConnection, Function:\Resolve-DnsName
         }
@@ -1680,7 +1684,7 @@ try {
             foreach ($case in @(@{ Name = "401"; Status = 401; Expect = 1 }, @{ Name = "429"; Status = 429; Expect = 1 }, @{ Name = "unreachable"; Status = $null; Expect = 3 })) {
                 $abuseProbe.Calls = 0; $abuseProbe.Status = $case.Status
                 Get-ChildItem $abuseDir -Filter "*.json" | Remove-Item -Force
-                & "$repoRoot\AmIHacked.ps1" -OutputPath $abuseDir -ConfigPath $abuseCfg -CIMode -ExportJson -Modules Network -SkipModules Baseline *>&1 | Out-Null
+                & "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $abuseDir -ConfigPath $abuseCfg -CIMode -ExportJson -Modules Network -SkipModules Baseline *>&1 | Out-Null
                 $aj = Get-ChildItem $abuseDir -Filter "AmIHacked_*.json" | Select-Object -First 1
                 $af = if ($aj) { @((Get-Content $aj.FullName -Raw | ConvertFrom-Json).Findings | Where-Object { $_.RuleId -eq "AIH-NET-INTEL-LOOKUP-FAILED" }) } else { @() }
                 $abuseResults[$case.Name] = ($abuseProbe.Calls -eq $case.Expect -and @($af).Count -eq 1)
@@ -1705,7 +1709,7 @@ try {
             foreach ($fwd in @("203.0.113.200", "198.51.100.66")) {
                 $ptrProbe.Fwd = $fwd
                 Get-ChildItem $ptrDir -Filter "*.json" | Remove-Item -Force
-                & "$repoRoot\AmIHacked.ps1" -OutputPath $ptrDir -CIMode -ExportJson -Modules Network -SkipModules Baseline *>&1 | Out-Null
+                & "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $ptrDir -CIMode -ExportJson -Modules Network -SkipModules Baseline *>&1 | Out-Null
                 $pj = Get-ChildItem $ptrDir -Filter "AmIHacked_*.json" | Select-Object -First 1
                 $ptrSev[$fwd] = if ($pj) { @((Get-Content $pj.FullName -Raw | ConvertFrom-Json).Findings | Where-Object { $_.RuleId -eq "AIH-NET-HIGH-CONNECTION-COUNT" } | ForEach-Object Severity) -join "," } else { "" }
             }
@@ -1719,7 +1723,7 @@ try {
         New-Item -ItemType Directory -Path $isoDir -Force | Out-Null
         function Get-DnsClientServerAddress { throw "mock DNS failure" }
         try {
-            $isoOut = & "$repoRoot\AmIHacked.ps1" -OutputPath $isoDir -Offline -CIMode -Modules Network -SkipModules Baseline *>&1
+            $isoOut = & "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $isoDir -Offline -CIMode -Modules Network -SkipModules Baseline *>&1
         } finally {
             Remove-Item Function:\Get-DnsClientServerAddress
         }
@@ -1732,8 +1736,8 @@ try {
         Write-TestHeader "Baseline In Custom OutputPath"
         $bdir = Join-Path $testTempDir "reports_custom_baseline"
         New-Item -ItemType Directory -Path $bdir -Force | Out-Null
-        & "$repoRoot\AmIHacked.ps1" -OutputPath $bdir -Offline -CIMode -CreateBaseline -SkipModules Processes,Network,Accounts,FileSystem,DefenseEvasion,Baseline *>&1 | Out-Null
-        & "$repoRoot\AmIHacked.ps1" -OutputPath $bdir -Offline -CIMode -ExportJson -SkipModules Processes,Network,Accounts,FileSystem,DefenseEvasion *>&1 | Out-Null
+        & "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $bdir -Offline -CIMode -CreateBaseline -SkipModules Processes,Network,Accounts,FileSystem,DefenseEvasion,Baseline *>&1 | Out-Null
+        & "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $bdir -Offline -CIMode -ExportJson -SkipModules Processes,Network,Accounts,FileSystem,DefenseEvasion *>&1 | Out-Null
         $bJson = Get-ChildItem $bdir -Filter "AmIHacked_*.json" | Select-Object -First 1
         $bFindings = if ($bJson) { @((Get-Content $bJson.FullName -Raw | ConvertFrom-Json).Findings) } else { @() }
         Assert-True ((Test-Path (Join-Path $bdir "baseline_latest.json")) -and $bJson -and @($bFindings | Where-Object { $_.RuleId -eq "AIH-GEN-NO-BASELINE" }).Count -eq 0) "A baseline created with -OutputPath is auto-compared by later scans with the same -OutputPath"
@@ -1743,7 +1747,7 @@ try {
             Write-TestHeader "32-bit Host Relaunch (end to end)"
             $wowDir = Join-Path $testTempDir "reports_wow64"
             New-Item -ItemType Directory -Path $wowDir -Force | Out-Null
-            $wowOut = & $wow64Ps -NoProfile -ExecutionPolicy Bypass -File "$repoRoot\AmIHacked.ps1" -OutputPath $wowDir -Offline -CIMode `
+            $wowOut = & $wow64Ps -NoProfile -ExecutionPolicy Bypass -File "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $wowDir -Offline -CIMode `
                 -SkipModules "Processes,Network,Accounts,FileSystem,DefenseEvasion,Baseline" 2>&1 | Out-String
             Assert-True ($wowOut -match "relaunching under 64-bit PowerShell" -and $wowOut -match "---AMIHACKED-SUMMARY-JSON---") "A scan started from 32-bit PowerShell relaunches under 64-bit and completes"
         }
@@ -1753,7 +1757,7 @@ try {
         New-Item -ItemType Directory -Path $roDir -Force | Out-Null
         # A directory where the JSON export file should go makes that write fail
         foreach ($sec in 0..10) { New-Item -ItemType Directory -Path (Join-Path $roDir ("AmIHacked_{0}.json" -f (Get-Date).AddSeconds($sec).ToString("yyyy-MM-dd_HHmmss"))) -Force | Out-Null }
-        $roOut = & "$repoRoot\AmIHacked.ps1" -OutputPath $roDir -Offline -CIMode -ExportJson -SkipModules Processes,Network,Accounts,FileSystem,DefenseEvasion,Baseline *>&1
+        $roOut = & "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $roDir -Offline -CIMode -ExportJson -SkipModules Processes,Network,Accounts,FileSystem,DefenseEvasion,Baseline *>&1
         $roExit = $LASTEXITCODE
         $roText = $roOut -join "`n"
         $roSummary = $null
@@ -1767,7 +1771,7 @@ try {
         $brokenCfg = Join-Path $testTempDir "broken_config.json"
         '{ "MaxVTLookups": 4, }' | Set-Content $brokenCfg -Encoding UTF8
         $cfgResults = foreach ($cfgCase in @($brokenCfg, (Join-Path $testTempDir "no_such_config.json"))) {
-            $cfgOut = & "$repoRoot\AmIHacked.ps1" -OutputPath $cfgDir -ConfigPath $cfgCase -Offline -CIMode -SkipModules Processes,Network,Accounts,FileSystem,DefenseEvasion,Baseline *>&1
+            $cfgOut = & "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $cfgDir -ConfigPath $cfgCase -Offline -CIMode -SkipModules Processes,Network,Accounts,FileSystem,DefenseEvasion,Baseline *>&1
             $cfgExit = $LASTEXITCODE
             $cfgSummary = $null
             try { $cfgSummary = (($cfgOut -join "`n") -split "---AMIHACKED-SUMMARY-JSON---")[-1].Trim() | ConvertFrom-Json } catch {}
@@ -1782,9 +1786,9 @@ try {
         # A Defender exclusion of a whole drive is CRITICAL: mock it so the scan is COMPROMISED
         function Get-MpPreference { [PSCustomObject]@{ ExclusionPath = @("C:\"); ExclusionProcess = @(); ExclusionExtension = @() } }
         try {
-            $cbOut = & "$repoRoot\AmIHacked.ps1" -OutputPath $cbDir -Offline -CIMode -CreateBaseline -Modules FileSystem -SkipModules Baseline *>&1 | Out-String
+            $cbOut = & "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $cbDir -Offline -CIMode -CreateBaseline -Modules FileSystem -SkipModules Baseline *>&1 | Out-String
             $cbRefused = -not (Test-Path (Join-Path $cbDir "baseline_latest.json")) -and $cbOut -match "Baseline NOT created"
-            & "$repoRoot\AmIHacked.ps1" -OutputPath $cbDir -Offline -CIMode -CreateBaseline -Force -Modules FileSystem -SkipModules Baseline *>&1 | Out-Null
+            & "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $cbDir -Offline -CIMode -CreateBaseline -Force -Modules FileSystem -SkipModules Baseline *>&1 | Out-Null
         } finally {
             Remove-Item Function:\Get-MpPreference
         }
@@ -1796,7 +1800,7 @@ try {
         $intDir = Join-Path $testTempDir "reports_interrupted"
         New-Item -ItemType Directory -Path $intDir -Force | Out-Null
         $intPs = [powershell]::Create()
-        [void]$intPs.AddScript("& '$repoRoot\AmIHacked.ps1' -OutputPath '$intDir' -Offline -CIMode -Modules Processes,FileSystem -SkipModules Baseline")
+        [void]$intPs.AddScript("& '$repoRoot\AmIHacked.ps1' -AllowWritableToolFolder -OutputPath '$intDir' -Offline -CIMode -Modules Processes,FileSystem -SkipModules Baseline")
         $intHandle = $intPs.BeginInvoke()
         # Stop (as Ctrl+C does) once the first module has finished ("Done" from Write-SectionEnd)
         $intWatch = [Diagnostics.Stopwatch]::StartNew()
@@ -1813,14 +1817,14 @@ try {
         # Exactly the recipe in README.md / CLAUDE.md: 2>&1 capture, split on the delimiter
         $recipeDir = Join-Path $testTempDir "reports_recipe"
         New-Item -ItemType Directory -Path $recipeDir -Force | Out-Null
-        $output = & "$repoRoot\AmIHacked.ps1" -OutputPath $recipeDir -Offline -CIMode `
+        $output = & "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $recipeDir -Offline -CIMode `
             -SkipModules Processes,Network,Accounts,FileSystem,DefenseEvasion,Baseline 2>&1
         $recipeSummary = $null
         try { $recipeSummary = (($output -join "`n") -split "---AMIHACKED-SUMMARY-JSON---")[-1].Trim() | ConvertFrom-Json } catch {}
         Assert-True ($null -ne $recipeSummary -and $recipeSummary.verdict -and $null -ne $recipeSummary.critical) "Documented 2>&1 recipe captures and parses the CI summary"
         $cmpDir = Join-Path $testTempDir "reports_compare"
         New-Item -ItemType Directory -Path $cmpDir -Force | Out-Null
-        $cmpOut = & "$repoRoot\AmIHacked.ps1" -OutputPath $cmpDir -Offline -CIMode -CompareTo $prevJson -SkipModules Processes,Network,Accounts,FileSystem,DefenseEvasion,Baseline 2>&1
+        $cmpOut = & "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $cmpDir -Offline -CIMode -CompareTo $prevJson -SkipModules Processes,Network,Accounts,FileSystem,DefenseEvasion,Baseline 2>&1
         $cmpSummary = $null
         try { $cmpSummary = (($cmpOut -join "`n") -split "---AMIHACKED-SUMMARY-JSON---")[-1].Trim() | ConvertFrom-Json } catch {}
         Assert-True ($null -ne $cmpSummary.changes -and $cmpSummary.changes.resolved -eq 2 -and ($cmpSummary.changes.new + $cmpSummary.changes.unchanged) -eq $cmpSummary.total) "-CompareTo puts new/unchanged/resolved counts in the CI summary" "$($cmpSummary.changes | ConvertTo-Json -Compress)"
@@ -1830,18 +1834,46 @@ try {
         $hostExe = (Get-Process -Id $PID).Path
         $niOutputDir = Join-Path $testTempDir "reports_noni"
         New-Item -ItemType Directory -Path $niOutputDir -Force | Out-Null
-        $niOutput = & $hostExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$repoRoot\AmIHacked.ps1" -OutputPath $niOutputDir -Offline `
+        $niOutput = & $hostExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $niOutputDir -Offline `
             -SkipModules Processes,Network,Accounts,FileSystem,DefenseEvasion,Baseline 2>&1 | Out-String
         Assert-True ($niOutput -match "---AMIHACKED-SUMMARY-JSON---") "Host started with -NonInteractive auto-enables CI mode"
 
         Write-TestHeader "Missing -BaselinePath"
         $bpOutputDir = Join-Path $testTempDir "reports_bp"
         New-Item -ItemType Directory -Path $bpOutputDir -Force | Out-Null
-        & "$repoRoot\AmIHacked.ps1" -OutputPath $bpOutputDir -Offline -CIMode -ExportJson -BaselinePath (Join-Path $testTempDir "missing.json") `
+        & "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $bpOutputDir -Offline -CIMode -ExportJson -BaselinePath (Join-Path $testTempDir "missing.json") `
             -SkipModules Processes,Network,Accounts,FileSystem,DefenseEvasion *>&1 | Out-Null
         $bpJson = Get-ChildItem $bpOutputDir -Filter "AmIHacked_*.json" | Select-Object -First 1
         $bpFindings = if ($bpJson) { (Get-Content $bpJson.FullName -Raw | ConvertFrom-Json).Findings } else { @() }
         Assert-True (@($bpFindings | Where-Object { $_.Title -eq "Baseline File Not Found" }).Count -eq 1) "A -BaselinePath that does not exist is reported"
+
+        Write-TestHeader "Elevated Scan From A Writable Folder"
+        $adminNow = ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+        $repoWritable = @(Get-NonAdminWriter $repoRoot).Count -gt 0
+        $wfDir = Join-Path $testTempDir "reports_writable"
+        New-Item -ItemType Directory -Path $wfDir -Force | Out-Null
+        $wfSkip = @("Processes", "Network", "Accounts", "FileSystem", "DefenseEvasion", "Baseline")
+        $global:LASTEXITCODE = -1
+        $wfOut = & "$repoRoot\AmIHacked.ps1" -OutputPath $wfDir -Offline -CIMode -SkipModules $wfSkip *>&1
+        $wfExit = $LASTEXITCODE
+        $wfText = @($wfOut | ForEach-Object { "$_" }) -join "`n"
+        if ($adminNow -and $repoWritable) {
+            Assert-True ($wfExit -eq 4 -and $wfText -match "Not scanning" -and $wfText -notmatch "---AMIHACKED-SUMMARY-JSON---" -and @(Get-ChildItem $wfDir -Force).Count -eq 0) "An elevated scan from files non-administrators can change stops before loading anything (exit 4) unless overridden" "exit=$wfExit"
+            $wfLeaks = @($wfOut | ForEach-Object { "$_" } | Where-Object { $line = $_; @($identityValues | Where-Object { $line -match ('(?<![A-Za-z0-9_])' + [regex]::Escape($_) + '(?![A-Za-z0-9_])') }).Count -gt 0 })
+            Assert-True ($wfLeaks.Count -eq 0) "The refusal message is redacted under -CIMode" "$($wfLeaks.Count) lines"
+            $global:LASTEXITCODE = -1
+            $ovOut = & "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $wfDir -Offline -CIMode -ExportJson -SkipModules $wfSkip *>&1
+            $ovExit = $LASTEXITCODE
+            $ovSummary = $null
+            try { $ovSummary = ((@($ovOut | ForEach-Object { "$_" }) -join "`n") -split "---AMIHACKED-SUMMARY-JSON---")[-1].Trim() | ConvertFrom-Json } catch {}
+            $ovJson = Get-ChildItem $wfDir -Filter "AmIHacked_*.json" | Select-Object -First 1
+            $ovFinding = if ($ovJson) { @((Get-Content $ovJson.FullName -Raw | ConvertFrom-Json).Findings | Where-Object { $_.RuleId -eq "AIH-GEN-TOOL-FOLDER-WRITABLE" }) } else { @() }
+            Assert-True ($ovExit -eq 3 -and $ovSummary.verdict -eq "INCOMPLETE" -and @($ovSummary.checkErrors) -contains "General/Tool folder" -and $ovFinding.Count -eq 1) "With -AllowWritableToolFolder the scan runs, reports the writable files and ends INCOMPLETE" "exit=$ovExit verdict=$($ovSummary.verdict) findings=$($ovFinding.Count)"
+        } elseif (-not $adminNow) {
+            Assert-True ($wfExit -ne 4 -and $wfText -match "---AMIHACKED-SUMMARY-JSON---" -and $wfText -notmatch "Not scanning") "A scan without elevation is not stopped by the writable-folder check" "exit=$wfExit"
+        } else {
+            Write-Host "  [SKIP] Elevated, but no non-administrator can change the repository folder" -ForegroundColor Yellow
+        }
 
         Write-TestHeader "CIMode Exit Code"
         # The scan ran with the mock IOCs in place, so it must report CRITICAL findings and exit 2

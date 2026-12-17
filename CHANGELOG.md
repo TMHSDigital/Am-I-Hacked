@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Security
+- **Elevated scans refuse files non-administrators can change** -- when the window is elevated and the scripts, modules or config the scan would load can be changed by a non-administrator account, the scan prints those paths and exits with code 4 before loading anything else. `-AllowWritableToolFolder` scans anyway, records `AIH-GEN-TOOL-FOLDER-WRITABLE` and ends INCOMPLETE. A writable baseline is still only a WARNING. The quick start now installs to `C:\Program Files\Am-I-Hacked` (#90)
+
+### Fixed
+- The summary rows of the `-CIMode` verdict box were one column short of its border (#92)
+
 ## [0.7.0] - 2026-12-16
 
 ### Breaking changes

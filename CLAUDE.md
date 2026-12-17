@@ -106,7 +106,9 @@ Individual modules do not need to handle redaction.
 - Suppresses ASCII banner (plain-text header instead), uses ASCII-only verdict box, and suppresses browser auto-open
 - Auto-enables `-Redact` so operator identity is never leaked
 - Prints a JSON summary to stdout after all output, delimited by `---AMIHACKED-SUMMARY-JSON---`
-- Exits with structured code: 0 = clean, 1 = warnings, 2 = critical, 3 = incomplete (a check could not run; see `checkErrors` in the summary)
+- Exits with structured code: 0 = clean, 1 = warnings, 2 = critical, 3 = incomplete (a check could not run; see `checkErrors` in the summary), 4 = not run (see below)
+
+An elevated scan checks, before `lib/Helpers.ps1` is loaded, whether non-administrators can change the code or config it would load (`Get-NonAdminWriter` in `AmIHacked.ps1`: the tool folder, scripts, modules, config folder and file). If so it prints the paths and exits 4 in every mode, unless `-AllowWritableToolFolder` is passed; then it runs, records `AIH-GEN-TOOL-FOLDER-WRITABLE` and a check error, and ends INCOMPLETE. A writable auto-compared baseline only raises that WARNING (a baseline written by an elevated scan grants its own user access). The harness passes `-AllowWritableToolFolder` on every scan, because CI checkouts are writable by the runner account.
 
 Non-interactive environments auto-enable these behaviors: a host started with `-NonInteractive` (detected from the command line) or a session where `[Environment]::UserInteractive` is false.
 

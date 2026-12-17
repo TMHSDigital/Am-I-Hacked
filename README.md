@@ -46,10 +46,9 @@ Run it from an elevated PowerShell window. It checks processes, network, account
 ## Quick Start
 
 ```powershell
-git clone https://github.com/TMHSDigital/Am-I-Hacked.git
-cd Am-I-Hacked
-
 # From an elevated (Run as Administrator) PowerShell window, for full results
+git clone https://github.com/TMHSDigital/Am-I-Hacked.git "$env:ProgramFiles\Am-I-Hacked"
+cd "$env:ProgramFiles\Am-I-Hacked"
 .\AmIHacked.ps1
 ```
 
@@ -57,14 +56,14 @@ Or download the release zip instead of cloning: get `Am-I-Hacked-x.y.z.zip` and 
 
 ```powershell
 (Get-FileHash .\Am-I-Hacked-x.y.z.zip -Algorithm SHA256).Hash   # must equal the value in Am-I-Hacked-x.y.z.zip.sha256
-Expand-Archive .\Am-I-Hacked-x.y.z.zip -DestinationPath .      # creates .\Am-I-Hacked-x.y.z
-Get-ChildItem .\Am-I-Hacked-x.y.z -Recurse | Unblock-File
-cd .\Am-I-Hacked-x.y.z
+Expand-Archive .\Am-I-Hacked-x.y.z.zip -DestinationPath $env:ProgramFiles   # from an elevated window; creates Program Files\Am-I-Hacked-x.y.z
+Get-ChildItem "$env:ProgramFiles\Am-I-Hacked-x.y.z" -Recurse | Unblock-File
+cd "$env:ProgramFiles\Am-I-Hacked-x.y.z"
 ```
 
 The report opens in your browser when the scan finishes. Findings are color-coded by severity, tagged with MITRE ATT&CK technique IDs, and include copy-paste remediation commands.
 
-For regular use, keep the tool in a folder only administrators can change, such as `C:\Program Files\Am-I-Hacked`. An elevated scan warns when its own files can be changed by other accounts (see [Privacy](#privacy-what-leaves-your-machine)).
+Keep the tool in a folder only administrators can change, such as `C:\Program Files\Am-I-Hacked`. An elevated scan refuses to run, and exits with code 4, when the code and config it loads (scripts, modules, config folder and file) can be changed by non-administrator accounts, which is the case for a clone in your user profile: code running as your normal account could otherwise change what the scan runs as administrator. `-AllowWritableToolFolder` scans anyway, and the verdict is then INCOMPLETE. A baseline that non-administrators can change is reported with a WARNING instead (pin it with `-BaselineHash`). Scans without elevation are not affected.
 
 > [!TIP]
 > **Script blocked?** Run it once with a process-scoped bypass: `powershell -ExecutionPolicy Bypass -File .\AmIHacked.ps1`. Details in the [FAQ](#faq--troubleshooting).
@@ -146,7 +145,7 @@ flowchart LR
 | **COMPROMISED** | At least one CRITICAL | `2` |
 | **INCOMPLETE** | No CRITICAL, but one or more checks could not run, whatever the warning count (listed under Scan Coverage) | `3` |
 
-Exit codes apply with `-CIMode` or in a non-interactive session. A run from an open PowerShell window exits 0, or 3 if the report or another output file could not be written.
+Exit codes apply with `-CIMode` or in a non-interactive session. A run from an open PowerShell window exits 0, or 3 if the report or another output file could not be written. An elevated scan that refuses to run because non-administrators can change its files exits 4 in every mode, before any output is written.
 
 The **security score** starts at 100 and subtracts 25 per CRITICAL, 5 per WARNING, and 0.5 per INFO, clamped to 0 to 100.
 
@@ -213,6 +212,7 @@ If it's a false positive, add a [suppression](#suppressing-false-positives) and 
 | `-VerboseOutput` | Enable verbose console output (same as `-Verbose`) |
 | `-Redact` | Mask operator identity (computer name, username, paths) in all output |
 | `-CIMode` | Agent/CI-friendly output: suppress banner + browser, auto-redact, JSON summary on stdout, structured exit code |
+| `-AllowWritableToolFolder` | Scan even though the window is elevated and non-administrators can change the scripts, modules or config the scan loads. Without it such a scan stops with exit code 4; with it, the verdict is INCOMPLETE |
 
 Unknown module names passed to `-Modules` or `-SkipModules` produce a warning listing the valid names.
 
@@ -239,7 +239,7 @@ Unknown module names passed to `-Modules` or `-SkipModules` produce a warning li
 ```
 
 - Key order is not fixed. With `-CompareTo`, `changes` is `{"new":…,"unchanged":…,"resolved":…}`
-- Exit code reflects the verdict: **0** = clean, **1** = warnings only, **2** = critical findings detected, **3** = incomplete (a check could not run)
+- Exit code reflects the verdict: **0** = clean, **1** = warnings only, **2** = critical findings detected, **3** = incomplete (a check could not run), **4** = not run: elevated, and non-administrators can change the scanner's files (no summary is printed)
 - The summary carries `schemaVersion` and `exports` (paths of the HTML report and any JSON, SARIF or baseline written). The `-ExportJson` file carries `SchemaVersion` and `Verdict`. The summary uses camelCase keys and the export file PascalCase (the PowerShell object names); fields are only ever added within a schema version.
 
 Sessions started with `powershell.exe -NonInteractive` (or `pwsh -NonInteractive`), and sessions without an interactive desktop such as services, auto-enable CI mode behaviors.
@@ -402,7 +402,7 @@ Nothing goes to third-party services by default. Without API keys (or with `-Off
 | Public IPs of external connections | AbuseIPDB | Only with an `AbuseIPDBKey`, not in `-Offline`, capped by `AbuseIPDBMaxChecks` |
 | Reverse-DNS lookups of external IPs with 5 or more connections | Your configured DNS resolver | Not in `-Offline`. At most 20 queries per scan, plus a forward lookup to confirm a trusted name |
 
-Reports are written locally to `reports\` (gitignored), and every report, export and baseline file is readable only by you, Administrators and SYSTEM. Because the scan runs as Administrator, keep the tool itself in a folder only administrators can change (for example `C:\Program Files\Am-I-Hacked`); an elevated scan warns when its own files can be changed by other accounts. Use `-Redact` before sharing a report or screenshot: it masks your computer name, username, domain, and profile paths everywhere in the output. Baseline files are the exception: they keep this machine's account names and paths so later scans can compare them, so share the baseline hash rather than the file.
+Reports are written locally to `reports\` (gitignored), and every report, export and baseline file is readable only by you, Administrators and SYSTEM. Because the scan runs as Administrator, keep the tool itself in a folder only administrators can change (for example `C:\Program Files\Am-I-Hacked`); an elevated scan refuses to run from files other accounts can change, unless you pass `-AllowWritableToolFolder`. Use `-Redact` before sharing a report or screenshot: it masks your computer name, username, domain, and profile paths everywhere in the output. Baseline files are the exception: they keep this machine's account names and paths so later scans can compare them, so share the baseline hash rather than the file.
 
 ---
 
@@ -487,7 +487,7 @@ No. It only reads system state; the only files it writes are its own reports and
 <details>
 <summary><strong>Can I schedule it?</strong></summary>
 
-Yes. Run it from Task Scheduler with `-CIMode -ExportJson` and check the exit code (0 clean, 1 warnings, 2 critical, 3 incomplete). Non-interactive sessions enable CI behavior automatically, so no browser window opens.
+Yes. Run it from Task Scheduler with `-CIMode -ExportJson` and check the exit code (0 clean, 1 warnings, 2 critical, 3 incomplete, 4 not run because non-administrators can change the scanner's files). Non-interactive sessions enable CI behavior automatically, so no browser window opens.
 
 </details>
 

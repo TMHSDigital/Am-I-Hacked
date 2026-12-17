@@ -360,27 +360,6 @@ function Set-PrivateAcl {
     }
 }
 
-function Get-NonAdminWriter {
-    <#
-        Principals other than SYSTEM, Administrators and TrustedInstaller that can change a file or folder
-        (write, append/create, change permissions or take ownership), including a non-admin owner.
-    #>
-    param([string]$Path)
-    $trusted = @("S-1-5-18", "S-1-5-32-544", "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464", "S-1-3-0")
-    try { $acl = Get-Acl -LiteralPath $Path -ErrorAction Stop } catch { return @() }
-    $writers = @()
-    foreach ($ace in @($acl.Access)) {
-        if ("$($ace.AccessControlType)" -ne "Allow") { continue }
-        if ($ace.PropagationFlags -band [System.Security.AccessControl.PropagationFlags]::InheritOnly) { continue }
-        if (([int64]$ace.FileSystemRights -band 0xC0006) -eq 0) { continue }   # WriteData/CreateFiles, AppendData, ChangePermissions, TakeOwnership
-        $sid = try { $ace.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } catch { "$($ace.IdentityReference)" }
-        if ($sid -notin $trusted) { $writers += "$($ace.IdentityReference)" }
-    }
-    $ownerSid = try { (New-Object Security.Principal.NTAccount $acl.Owner).Translate([Security.Principal.SecurityIdentifier]).Value } catch { "" }
-    if ($ownerSid -and $ownerSid -notin $trusted) { $writers += "$($acl.Owner) (owner)" }
-    return @($writers | Sort-Object -Unique)
-}
-
 function Write-OutputFile {
     <#
         Writes UTF-8 text (no BOM) atomically: to a temporary file next to the target, then renamed over it,
