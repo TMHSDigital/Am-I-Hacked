@@ -78,13 +78,13 @@ Copied from `config/config.example.json`. Controls:
 - Optional API keys: VirusTotal (`VirusTotalAPIKey`), AbuseIPDB (`AbuseIPDBKey`)
 - Suspicious parent→child process rules
 - Per-module tuning parameters
-- `Suppressions`: array of `{ pattern, rule, key, reason }` objects. A finding is silently dropped before storing or printing when every field the entry sets matches (`pattern` against the Title, `rule` against the RuleId, `key` against the Key; wildcards via `-like`; `key` alone matches nothing). Implemented in `Test-FindingSuppressed`. A `$script:SuppressedCount` counter tracks how many were suppressed; the count appears in the summary box and CI JSON output (`suppressed` key).
+- `Suppressions`: array of `{ pattern, rule, key, reason }` objects. A finding is not printed or stored when every field the entry sets matches (`pattern` against the Title, `rule` against the RuleId, `key` against the Key, all unredacted; wildcards via `-like`; `key` alone matches nothing). Matching is in `Get-MatchingSuppression`. Suppressed findings are recorded in `$script:SuppressedFindings` (the report's Suppressed section and `SuppressedFindings` in the JSON export), and `$script:SuppressedCount` feeds the summary box and the CI JSON (`suppressed`, `suppressedCritical`).
 
 `config/config.json` is gitignored to keep API keys local.
 
 ### Baseline System
 
-`-CreateBaseline` snapshots ports, services, accounts, Administrators members, Run keys, Startup folder items, scheduled tasks, Defender exclusions, IFEO debuggers, WMI event subscriptions and root certificates to JSON; `Compare-Baseline` flags new items in each (and changed scheduled task actions). Sets added after older baselines were written are only compared when the baseline has them. Baselines are **never auto-overwritten** — this is intentional to prevent a compromised system from poisoning its own baseline. Baseline comparison can be skipped with `-SkipModules Baseline`. Ephemeral ports (49152-65535) are excluded from baseline diffs.
+`-CreateBaseline` snapshots ports, services, accounts, Administrators members, Run keys, Startup folder items, scheduled tasks, Defender exclusions, IFEO debuggers, WMI event subscriptions and root certificates to JSON; `Compare-Baseline` flags new items in each, plus changed task actions, changed services (path, account, start mode), changed Run values and re-enabled accounts; a baseline that cannot be read is reported (`AIH-BASE-UNREADABLE`). Sets added after older baselines were written are only compared when the baseline has them. Baselines are **never auto-overwritten** — this is intentional to prevent a compromised system from poisoning its own baseline. Baseline comparison can be skipped with `-SkipModules Baseline`. Ephemeral ports (49152-65535) are excluded from baseline diffs.
 
 ### Redaction System
 
@@ -133,7 +133,7 @@ $summary = $jsonLine | ConvertFrom-Json
 | `Check-Processes.ps1` | Unsigned processes, suspicious parent→child chains, known malicious tool names |
 | `Check-Network.ps1` | External connections, reverse-DNS, AbuseIPDB lookups, firewall rules |
 | `Check-Accounts.ps1` | Hidden/new accounts, brute-force indicators, RDP history, LSA protection |
-| `Check-FileSystem.ps1` | Modified system binaries, temp-dir executables, VirusTotal lookups, ADS, 8 persistence mechanisms |
+| `Check-FileSystem.ps1` | Modified system binaries, temp-dir executables, VirusTotal lookups, ADS, persistence (Run keys, Startup, IFEO, AppInit, Winlogon, COM, WMI, scheduled tasks, BITS) |
 | `Check-DefenseEvasion.ps1` | Cleared event logs, AMSI tampering, Defender status, ETW tampering, PS profile injection, root CA anomalies |
 
 ## Prompt Handoff (Cursor ↔ Claude Code)
