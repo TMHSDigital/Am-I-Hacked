@@ -149,7 +149,8 @@ footer nav{display:flex;flex-wrap:wrap;gap:1.2rem}
 .chip[aria-pressed="true"].i{color:var(--dcyan);border-color:var(--dcyan)}
 .chip[aria-pressed="true"].v{color:var(--hi);border-color:#888}
 .count{font:.82rem var(--mono);color:var(--dim);margin-left:auto}
-.rules{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
+.rules{list-style:none;margin:0;padding:0;border-top:1px solid var(--line);min-height:100vh}
+.modlist{min-height:19rem}
 .rules li{border-bottom:1px solid var(--line)}
 .rules li>button{all:unset;box-sizing:border-box;display:grid;grid-template-columns:7.4rem 17.5rem minmax(0,1fr);gap:1rem;align-items:baseline;width:100%;padding:.62rem .4rem;cursor:pointer}
 .rules li>button:hover{background:var(--panel)}
@@ -173,7 +174,7 @@ footer nav{display:flex;flex-wrap:wrap;gap:1.2rem}
   .cols{grid-template-columns:minmax(0,1fr);gap:1rem}
   .rb{grid-template-columns:minmax(0,1fr)}
   .rb aside{position:static}
-  .rb aside .modlist{display:flex;flex-wrap:wrap;gap:.25rem}
+  .rb aside .modlist{display:flex;flex-wrap:wrap;gap:.25rem;min-height:7.5rem}
   .rb aside button{width:auto;gap:.6rem;border:1px solid var(--line)}
   .rules li>button{grid-template-columns:6.6rem minmax(0,1fr)}
   .rules .ti{grid-column:2}
