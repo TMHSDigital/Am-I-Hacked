@@ -17,6 +17,8 @@
     Run 1 (interactive, -Offline, baseline): the console is rendered into site\index.html and assets\demo.svg.
     Run 2 (-CIMode -CompareTo run 1, -ExportSarif): its console, exit code and JSON summary go into site\index.html,
     and its HTML report is copied to site\sample-report.html.
+    The rule catalog in site\rules\index.html is rebuilt from docs\RULES.md and each rule's description,
+    remediation and ATT&CK tags in the code.
 
     The timings in the output come from the demo run, which is much faster than a real scan.
 .PARAMETER WorkPath
@@ -298,30 +300,114 @@ function ConvertTo-DemoHtml {
 $firstLines = ConvertTo-DemoLines $first.segments
 $secondLines = ConvertTo-DemoLines $second.segments
 
-# ── Website: replace the marked regions of site\index.html ───────────────────
+# ── Rule catalog for site\rules\: docs\RULES.md joined with each rule's text and ATT&CK tags from the code ──
 
-$sitePath = Join-Path $repoRoot "site\index.html"
-$shortHash = $baselineHash.Substring(0, 8)
-$regions = [ordered]@{
-    "console"      = ConvertTo-DemoHtml $firstLines
-    "console-ci"   = ConvertTo-DemoHtml $secondLines
-    "ci-exit"      = "$($second.exitCode)"
-    "baseline-hash" = $shortHash
+function Get-TemplateText {
+    <# The text of a string argument, with every $variable / $(expression) shown as an ellipsis. #>
+    param($Node)
+    if ($Node -is [System.Management.Automation.Language.StringConstantExpressionAst]) { return $Node.Value }
+    if ($Node -is [System.Management.Automation.Language.ExpandableStringExpressionAst]) {
+        $text = $Node.Extent.Text.Substring(1, $Node.Extent.Text.Length - 2)
+        foreach ($nested in @($Node.NestedExpressions | Sort-Object { $_.Extent.StartOffset } -Descending)) {
+            $start = $nested.Extent.StartOffset - $Node.Extent.StartOffset - 1
+            $text = $text.Remove($start, $nested.Extent.EndOffset - $nested.Extent.StartOffset).Insert($start, [string][char]0x2026)
+        }
+        # Optional parts written as several expressions in a row read as one gap
+        $gap = [string][char]0x2026
+        return (($text -replace '`(.)', '$1') -replace "$gap(\.?\s?$gap)+", $gap)
+    }
+    return $null
 }
-$site = [IO.File]::ReadAllText($sitePath)
-foreach ($r in $regions.Keys) {
-    $pattern = "(<!--demo:$r-->)[\s\S]*?(<!--/demo:$r-->)"
-    if ($site -notmatch $pattern) { throw "site\index.html has no <!--demo:$r--> region." }
-    $value = $regions[$r]
-    $site = [regex]::Replace($site, $pattern, { param($m) $m.Groups[1].Value + $value + $m.Groups[2].Value })
+
+$codeRules = @{}
+$codeFiles = @(Get-Item (Join-Path $repoRoot "AmIHacked.ps1")) + @(Get-ChildItem (Join-Path $repoRoot "lib"), (Join-Path $repoRoot "modules") -Filter "*.ps1")
+foreach ($file in $codeFiles) {
+    $tokens = $null; $parseErrors = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$parseErrors)
+    $calls = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq "Add-Finding" }, $true)
+    foreach ($call in $calls) {
+        $values = @{}
+        $elements = $call.CommandElements
+        for ($i = 1; $i -lt $elements.Count - 1; $i++) {
+            if ($elements[$i] -is [System.Management.Automation.Language.CommandParameterAst]) { $values[$elements[$i].ParameterName] = $elements[$i + 1] }
+        }
+        if (-not $values["RuleId"]) { continue }
+        $id = Get-TemplateText $values["RuleId"]
+        if (-not $codeRules.ContainsKey($id)) {
+            $codeRules[$id] = [PSCustomObject]@{ Description = $null; Remediation = $null; Mitre = New-Object System.Collections.Generic.SortedSet[string] }
+        }
+        $entry = $codeRules[$id]
+        if (-not $entry.Description -and $values["Description"]) { $entry.Description = Get-TemplateText $values["Description"] }
+        if (-not $entry.Remediation -and $values["Remediation"]) { $entry.Remediation = Get-TemplateText $values["Remediation"] }
+        if ($values["MITRE"]) {
+            foreach ($t in $values["MITRE"].FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true)) {
+                if ($t.Value -match '^T\d{4}(\.\d{3})?$') { [void]$entry.Mitre.Add($t.Value) }
+            }
+        }
+    }
+}
+
+$catalog = New-Object System.Collections.Generic.List[object]
+$module = ""
+foreach ($line in [IO.File]::ReadAllLines((Join-Path $repoRoot "docs\RULES.md"))) {
+    if ($line -match '^## (.+)$') { $module = $Matches[1].Trim(); continue }
+    if ($line -notmatch '^\| `AIH-') { continue }
+    $cells = @([regex]::Split($line.Trim().Trim('|'), '(?<!\\)\|') | ForEach-Object { $_.Trim().Replace('\|', '|') })
+    $id = $cells[0].Trim('`')
+    $code = $codeRules[$id]
+    if (-not $code) { throw "docs\RULES.md lists $id, but no Add-Finding call uses it." }
+    $catalog.Add([ordered]@{
+        id = $id; severity = $cells[1]; title = $cells[2]; key = $(if ($cells.Count -gt 3) { $cells[3] } else { "" })
+        module = $module; description = $code.Description; remediation = $code.Remediation; mitre = @($code.Mitre)
+    })
+}
+
+# ── Website: replace the marked regions of the site's pages ──────────────────
+
+function Set-SiteRegion {
+    param([string]$Text, [string]$Name, [string]$Value, [string]$File)
+    $pattern = "(<!--demo:$Name-->)[\s\S]*?(<!--/demo:$Name-->)"
+    if ($Text -notmatch $pattern) { throw "$File has no <!--demo:$Name--> region." }
+    return [regex]::Replace($Text, $pattern, { param($m) $m.Groups[1].Value + $Value + $m.Groups[2].Value })
+}
+
+function ConvertTo-ScriptJson {
+    <# JSON that is safe inside a <script> element. #>
+    param($Value)
+    return ($Value | ConvertTo-Json -Depth 6 -Compress).Replace("<", "\u003c").Replace(">", "\u003e").Replace("&", "\u0026")
+}
+
+$firstFindings = @(([IO.File]::ReadAllText($firstJson.FullName) | ConvertFrom-Json).Findings | ForEach-Object {
+    [ordered]@{ title = "$($_.Title)"; ruleId = "$($_.RuleId)"; severity = "$($_.Severity)"; description = "$($_.Description)"; remediation = "$($_.Remediation)"; mitre = @($_.MITRE) }
+})
+$shortHash = $baselineHash.Substring(0, 8)
+$pages = [ordered]@{
+    "site\index.html" = [ordered]@{
+        "console"       = ConvertTo-DemoHtml $firstLines
+        "console-ci"    = ConvertTo-DemoHtml $secondLines
+        "ci-exit"       = "$($second.exitCode)"
+        "findings"      = ConvertTo-ScriptJson $firstFindings
+        "rule-count"    = "$($catalog.Count)"
+    }
+    "site\rules\index.html" = [ordered]@{
+        "rules"         = ConvertTo-ScriptJson $catalog.ToArray()
+        "rule-count"    = "$($catalog.Count)"
+    }
+}
+$output = [ordered]@{}
+foreach ($page in $pages.Keys) {
+    $path = Join-Path $repoRoot $page
+    $text = [IO.File]::ReadAllText($path)
+    foreach ($r in $pages[$page].Keys) { $text = Set-SiteRegion -Text $text -Name $r -Value $pages[$page][$r] -File $page }
+    $output[$path] = $text
 }
 $realNames = @($env:USERNAME, $env:COMPUTERNAME) | Where-Object { $_ -and $_.Length -ge 3 }
-foreach ($text in @($site, [IO.File]::ReadAllText($secondReport.FullName))) {
+foreach ($text in @($output.Values) + @([IO.File]::ReadAllText($secondReport.FullName))) {
     foreach ($n in $realNames) {
         if ($text.IndexOf($n, [StringComparison]::OrdinalIgnoreCase) -ge 0) { throw "Demo output contains this machine's name '$n'; nothing was published. Check the demo patches." }
     }
 }
-[IO.File]::WriteAllText($sitePath, $site, $utf8)
+foreach ($path in $output.Keys) { [IO.File]::WriteAllText($path, $output[$path], $utf8) }
 Copy-Item -LiteralPath $secondReport.FullName -Destination (Join-Path $repoRoot "site\sample-report.html") -Force
 
 # ── README: assets\demo.svg, an animated replay of run 1 ─────────────────────
@@ -381,4 +467,4 @@ for ($i = 0; $i -lt $svgLines.Count; $i++) {
 
 Remove-Item -LiteralPath $WorkPath -Recurse -Force
 Write-Host "Run 1: $($firstLines.Count) lines ($crit critical, $warn warnings, $info info). Run 2: exit code $($second.exitCode)."
-Write-Host "Updated site\index.html, site\sample-report.html and assets\demo.svg. Baseline SHA-256 $baselineHash."
+Write-Host "Updated site\index.html, site\rules\index.html ($($catalog.Count) rules), site\sample-report.html and assets\demo.svg. Baseline SHA-256 $baselineHash."

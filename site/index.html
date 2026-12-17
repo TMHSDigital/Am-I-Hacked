@@ -8,92 +8,62 @@
 <link rel="canonical" href="https://tmhsdigital.github.io/Am-I-Hacked/">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Am I Hacked?">
-<meta property="og:description" content="One PowerShell script that checks a Windows PC for signs of compromise, diffs it against your own clean baseline, and tells you what to look at first.">
+<meta property="og:description" content="One read-only PowerShell script that checks a Windows PC for signs of compromise, diffs it against your own clean baseline, and tells you what to look at first.">
 <meta property="og:url" content="https://tmhsdigital.github.io/Am-I-Hacked/">
 <meta property="og:image" content="https://tmhsdigital.github.io/Am-I-Hacked/img/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Am I Hacked? A sample scan ending in the verdict COMPROMISED.">
+<meta property="og:image:alt" content="The Am I Hacked? banner and a sample scan ending in the verdict COMPROMISED.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="theme-color" content="#f3f1ec">
+<meta name="theme-color" content="#0c0c0c">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
-<link rel="preload" href="fonts/aih-serif-400.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="fonts/aih-serif-700.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/aih-mono-400.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <a class="skip" href="#run">Skip to the instructions</a>
-<div class="doc">
 
-<header class="mast">
-  <div>
-    <h1>Am I Hacked?</h1>
-    <p class="lede">One PowerShell script that checks a Windows PC for signs of compromise, compares it with a snapshot you took while it was clean, and tells you what to look at first.</p>
+<header class="top">
+  <div class="wrap">
+    <a class="name" href="./">AmIHacked.ps1</a>
+    <span class="prog" id="prog" aria-hidden="true">v0.7.0 · Windows 10/11 · PowerShell 5.1/7</span>
+    <nav aria-label="Site">
+      <a href="rules/">Rules</a>
+      <a href="sample-report.html">Sample report</a>
+      <a href="https://github.com/TMHSDigital/Am-I-Hacked">GitHub</a>
+    </nav>
   </div>
-  <table class="facts" aria-label="Facts about this release">
-    <tr><th scope="row">Version</th><td><a href="https://github.com/TMHSDigital/Am-I-Hacked/releases/tag/v0.7.0">0.7.0</a>, 2026-12-16</td></tr>
-    <tr><th scope="row">Runs on</th><td>Windows 10 and 11</td></tr>
-    <tr><th scope="row">Needs</th><td>PowerShell 5.1 or 7, nothing else</td></tr>
-    <tr><th scope="row">Rules</th><td><a href="https://github.com/TMHSDigital/Am-I-Hacked/blob/main/docs/RULES.md">121</a>, mapped to ATT&amp;CK</td></tr>
-    <tr><th scope="row">Sends</th><td>nothing to third parties by default</td></tr>
-    <tr><th scope="row">Changes</th><td>nothing. It only reads.</td></tr>
-  </table>
 </header>
 
-<nav class="toc" aria-label="On this page">
-  <ol>
-    <li><a href="#run">Run it</a></li>
-    <li><a href="#output">What a scan prints</a></li>
-    <li><a href="#report">The report</a></li>
-    <li><a href="#checks">What it checks</a></li>
-    <li><a href="#verdict">Verdicts and exit codes</a></li>
-    <li><a href="#ci">In CI or an agent</a></li>
-    <li><a href="#limits">What it cannot tell you</a></li>
-    <li><a href="#verify">Verify the download</a></li>
-  </ol>
-  <div class="out">
-    <a href="https://github.com/TMHSDigital/Am-I-Hacked">Source on GitHub</a>
-    <a href="https://github.com/TMHSDigital/Am-I-Hacked#readme">README</a>
-    <a href="https://github.com/TMHSDigital/Am-I-Hacked/blob/main/CHANGELOG.md">Changelog</a>
-  </div>
-</nav>
-
 <main id="main">
+<div class="wrap">
 
-<section id="run" aria-labelledby="run-h">
-  <h2 id="run-h">Run it</h2>
-  <p>Open PowerShell as Administrator. Without it the scan still runs, but it can't read the Security event log or Defender's settings, so the verdict will be INCOMPLETE rather than CLEAN.</p>
-  <p>Keep the tool in a folder that only administrators can change, so nothing running as you can alter what the elevated scan runs. Program Files works:</p>
-<pre class="cmd" tabindex="0" aria-label="Commands to install and run"><span class="p">PS&gt; </span>cd 'C:\Program Files'
-<span class="p">PS&gt; </span>git clone https://github.com/TMHSDigital/Am-I-Hacked.git
-<span class="p">PS&gt; </span>cd Am-I-Hacked
-<span class="p">PS&gt; </span>.\AmIHacked.ps1</pre>
-  <p>The report opens in your browser when the scan finishes.</p>
-  <div class="actions">
-    <a class="btn primary" href="https://github.com/TMHSDigital/Am-I-Hacked/releases/download/v0.7.0/Am-I-Hacked-0.7.0.zip">Download 0.7.0 (zip)</a>
-    <a class="btn" href="#verify">How to check the zip</a>
-    <a class="btn" href="https://github.com/TMHSDigital/Am-I-Hacked">Source on GitHub</a>
+<section class="hero" aria-labelledby="h1">
+  <div>
+<pre class="banner" role="img" aria-label="Am I Hacked? banner, as the script prints it"><span class="d">       _   __  __   ___   _  _   _    ___ _  _____ ___  ___ </span>
+      /_\ |  \/  | |_ _| | || | /_\  / __| |/ / __|   \|__ \
+     / _ \| |\/| |  | |  | __ |/ _ \| (__| ' &lt;| _|| |) | /_/
+<span class="d">    /_/ \_\_|  |_| |___| |_||_/_/ \_\\___|_|\_\___|___/ (_) </span></pre>
+    <h1 id="h1">Is this Windows PC compromised?</h1>
+    <p class="lede">One read-only PowerShell script. It checks processes, network, accounts, persistence and defenses against <!--demo:rule-count-->121<!--/demo:rule-count--> rules, compares the machine with a snapshot you took while it was clean, and ends with a verdict and the commands to investigate each finding.</p>
+    <div class="cmd"><code><span class="ps">PS&gt; </span>git clone https://github.com/TMHSDigital/Am-I-Hacked.git</code><button class="copy" type="button" data-copy="git clone https://github.com/TMHSDigital/Am-I-Hacked.git">Copy</button></div>
+    <div class="cmd"><code><span class="ps">PS&gt; </span>.\Am-I-Hacked\AmIHacked.ps1</code><button class="copy" type="button" data-copy=".\Am-I-Hacked\AmIHacked.ps1">Copy</button></div>
+    <div class="btns">
+      <a class="btn go" href="https://github.com/TMHSDigital/Am-I-Hacked/releases/download/v0.7.0/Am-I-Hacked-0.7.0.zip">Download 0.7.0 (zip)</a>
+      <a class="btn" href="#verify">Check the SHA-256</a>
+    </div>
+    <p class="fine">Windows 10 or 11, Windows PowerShell 5.1 or PowerShell 7. Nothing to install. MIT license.</p>
   </div>
-  <h3>Take a baseline first</h3>
-  <p>On a machine you trust, snapshot its state. Later scans flag everything that is new since then: listening ports, services, accounts, Administrators members, Run keys, Startup items, scheduled tasks, Defender exclusions, IFEO debuggers, WMI subscriptions and root certificates.</p>
-<pre class="cmd" tabindex="0" aria-label="Baseline commands"><span class="p">PS&gt; </span>.\AmIHacked.ps1 -CreateBaseline
-<span class="cm"># prints the baseline's SHA-256: keep it somewhere off this machine</span>
-<span class="p">PS&gt; </span>.\AmIHacked.ps1 -BaselineHash &lt;sha256&gt;</pre>
-  <p>Baselines are only written when you ask. A baseline whose hash no longer matches is ignored with a warning, and <code>-CreateBaseline</code> refuses to snapshot a scan that found anything CRITICAL.</p>
-  <p class="small">Script blocked by execution policy? Run it once with <code>powershell -ExecutionPolicy Bypass -File .\AmIHacked.ps1</code>. That changes nothing permanently.</p>
-</section>
 
-<section id="output" aria-labelledby="output-h">
-  <h2 id="output-h">What a scan prints</h2>
-  <p>This is version 0.7.0's own output. The findings are synthetic: a month-old clean baseline, a scheduled task and a Defender exclusion added since, a proxy pointing at localhost, and Word starting PowerShell, which is now listening on port 4444.</p>
-  <figure>
-<pre class="console" tabindex="0" aria-label="Console output of a sample scan"><!--demo:console--><span class="c-darkred">       _   __  __   ___   _  _   _    ___ _  _____ ___  ___ </span>
+  <figure class="term" style="margin:0">
+    <div class="tb"><b>Administrator: Windows PowerShell</b><span>Sample scan, synthetic findings</span></div>
+<pre id="scan" tabindex="0" aria-label="Console output of a sample scan"><!--demo:console--><span class="c-darkred">       _   __  __   ___   _  _   _    ___ _  _____ ___  ___ </span>
 <span class="c-red">      /_\ |  \/  | |_ _| | || | /_\  / __| |/ / __|   \|__ \</span>
 <span class="c-red">     / _ \| |\/| |  | |  | __ |/ _ \| (__| &#39; &lt;| _|| |) | /_/</span>
 <span class="c-darkred">    /_/ \_\_|  |_| |___| |_||_/_/ \_\\___|_|\_\___|___/ (_) </span>
 
 <span class="c-white">    Windows Security Assessment Tool</span><span class="c-darkgray">  v0.7.0</span><span class="c-darkgray">  [</span><span class="c-green">ADMIN</span><span class="c-darkgray">]</span>
-<span class="c-darkgray">    2026-12-16 21:40:45</span>
+<span class="c-darkgray">    2026-12-16 21:54:10</span>
 
 <span class="c-darkgray">  [</span><span class="c-cyan">*</span><span class="c-darkgray">] </span>Config loaded (41 trusted companies, no API keys)
 <span class="c-darkgray">  [</span><span class="c-cyan">*</span><span class="c-darkgray">] </span><span class="c-yellow">OFFLINE MODE: API integrations disabled.</span>
@@ -146,15 +116,15 @@
 <span class="c-darkcyan">  │ </span><span class="c-red"> [█████████████████░░░] 86% | 1C 5W 3I               </span><span class="c-darkcyan">│</span>
 <span class="c-darkcyan">  └──────────────────────────────────────────────────────┘</span>
 <span class="c-darkgray">  [</span><span class="c-red">!!!</span><span class="c-darkgray">] </span><span class="c-red">CRITICAL</span><span class="c-darkgray"> │ </span><span class="c-white">Suspicious Process Chain: WINWORD.EXE → powershell.exe</span>
-<span class="c-darkgray">  [</span><span class="c-green">+</span><span class="c-darkgray">] </span><span class="c-darkgray">Done </span><span class="c-darkgray">0.5s</span>
+<span class="c-darkgray">  [</span><span class="c-green">+</span><span class="c-darkgray">] </span><span class="c-darkgray">Done </span><span class="c-darkgray">0s</span>
 
 <span class="c-darkcyan">  ┌──────────────────────────────────────────────────────┐</span>
 <span class="c-darkcyan">  │ </span><span class="c-cyan">Generating Report                                    </span><span class="c-darkcyan">│</span>
 <span class="c-darkcyan">  │ </span><span class="c-red"> [████████████████████] 100% | 2C 5W 3I              </span><span class="c-darkcyan">│</span>
 <span class="c-darkcyan">  └──────────────────────────────────────────────────────┘</span>
-<span class="c-darkgray">  [</span><span class="c-cyan">*</span><span class="c-darkgray">] </span>HTML report generated: C:\Program Files\Am-I-Hacked\reports\AmIHacked_2026-12-16_214045.html
+<span class="c-darkgray">  [</span><span class="c-cyan">*</span><span class="c-darkgray">] </span>HTML report generated: C:\Program Files\Am-I-Hacked\reports\AmIHacked_2026-12-16_215410.html
 <span class="c-darkgray">  [</span><span class="c-green">+</span><span class="c-darkgray">] </span><span class="c-darkgray">Done </span><span class="c-darkgray">0.2s</span>
-<span class="c-darkgray">  [</span><span class="c-cyan">*</span><span class="c-darkgray">] </span><span class="c-green">JSON export saved to: C:\Program Files\Am-I-Hacked\reports\AmIHacked_2026-12-16_214045.json</span>
+<span class="c-darkgray">  [</span><span class="c-cyan">*</span><span class="c-darkgray">] </span><span class="c-green">JSON export saved to: C:\Program Files\Am-I-Hacked\reports\AmIHacked_2026-12-16_215410.json</span>
 
 
 <span class="c-darkcyan">  ╔════════════════════════════════════════════╗</span>
@@ -166,64 +136,106 @@
 <span class="c-darkcyan">  ║  </span><span class="c-darkgray">Suppressed </span><span class="c-darkgray">0</span>                            <span class="c-darkcyan">  ║</span>
 <span class="c-darkcyan">  ║                                            ║</span>
 <span class="c-darkcyan">  ║  </span><span class="c-darkgray">Total     </span><span class="c-white">10 findings</span>                   <span class="c-darkcyan">  ║</span>
-<span class="c-darkcyan">  ║  </span><span class="c-darkgray">Duration  </span><span class="c-darkgray">1.2s</span>                          <span class="c-darkcyan">  ║</span>
+<span class="c-darkcyan">  ║  </span><span class="c-darkgray">Duration  </span><span class="c-darkgray">0.5s</span>                          <span class="c-darkcyan">  ║</span>
 <span class="c-darkcyan">  ║                                            ║</span>
 <span class="c-darkcyan">  ║  </span><span class="c-darkgray">Report    </span><span class="c-darkgray">See path below</span>                <span class="c-darkcyan">  ║</span>
 <span class="c-darkcyan">  ╚════════════════════════════════════════════╝</span>
 
 <span class="c-red">  !! CRITICAL findings detected. Review the report immediately.</span>
 
-<span class="c-white">  C:\Program Files\Am-I-Hacked\reports\AmIHacked_2026-12-16_214045.html</span><!--/demo:console--></pre>
-    <figcaption><b>Exhibit 1.</b> <code>.\AmIHacked.ps1 -Offline -BaselineHash <!--demo:baseline-hash-->6CA0BF6A<!--/demo:baseline-hash-->…</code> on synthetic findings, run through the real scanner by <a href="https://github.com/TMHSDigital/Am-I-Hacked/blob/main/scripts/New-DemoOutput.ps1">scripts/New-DemoOutput.ps1</a>. The timings come from that demo run; a real scan takes longer.</figcaption>
+<span class="c-white">  C:\Program Files\Am-I-Hacked\reports\AmIHacked_2026-12-16_215410.html</span><!--/demo:console--></pre>
+    <div class="rule" id="rule" aria-live="polite"><p class="hint">Each <span class="c-red">[!!!]</span>, <span class="c-yellow">[ ! ]</span> and <span class="c-darkcyan">[ i ]</span> line is one rule firing on one item. Select a finding line to see the rule behind it.</p></div>
   </figure>
 </section>
 
-<section id="report" aria-labelledby="report-h">
-  <h2 id="report-h">The report</h2>
-  <p>Every scan writes one self-contained HTML file. It loads nothing from the network (a Content-Security-Policy enforces it), so you can open it offline or attach it to a ticket. Each finding has its rule ID and item key, the ATT&amp;CK techniques, the technical details, and a remediation command you click to copy and should read before running.</p>
-  <div class="shots">
-    <img src="img/report-overview.png" width="1280" height="900" loading="lazy" alt="Sample report header: verdict COMPROMISED, security score, and counts of critical, warning and info findings, plus new and resolved since the previous scan.">
-    <img src="img/report-findings.png" width="1280" height="900" loading="lazy" alt="Sample report findings: a CRITICAL suspicious process chain from WINWORD.EXE to powershell.exe with its rule ID, MITRE badges and remediation.">
+<section class="sec" id="run" aria-labelledby="run-h">
+  <div class="box"><h2 id="run-h">Run it</h2><span class="p" aria-hidden="true">[███░░░░░░░░░░░░░░░░░] 1/7</span></div>
+  <div class="cols">
+    <div class="prose">
+      <p>Open PowerShell as Administrator. Without it the scan still runs, but it can't read the Security event log or Defender's settings, so the verdict is INCOMPLETE rather than CLEAN.</p>
+      <p>Keep the tool in a folder only administrators can change, so nothing running as you can alter what the elevated scan runs. An elevated scan warns when its own files are writable by other accounts.</p>
+<pre class="code" tabindex="0"><span class="ps">PS&gt; </span>cd 'C:\Program Files'
+<span class="ps">PS&gt; </span>git clone https://github.com/TMHSDigital/Am-I-Hacked.git
+<span class="ps">PS&gt; </span>.\Am-I-Hacked\AmIHacked.ps1</pre>
+      <p>The report opens in your browser when the scan finishes. Script blocked by execution policy? <code>powershell -ExecutionPolicy Bypass -File .\AmIHacked.ps1</code> runs it once and changes nothing permanently.</p>
+    </div>
+    <div class="prose">
+      <h3 style="margin-top:0">Take a baseline while the machine is clean</h3>
+      <p>Later scans flag everything new since then: listening ports, services, accounts, Administrators members, Run keys, Startup items, scheduled tasks, Defender exclusions, IFEO debuggers, WMI subscriptions and root certificates.</p>
+<pre class="code" tabindex="0"><span class="ps">PS&gt; </span>.\AmIHacked.ps1 -CreateBaseline
+<span class="cm"># prints the baseline's SHA-256: keep it off this machine</span>
+<span class="ps">PS&gt; </span>.\AmIHacked.ps1 -BaselineHash &lt;sha256&gt;</pre>
+      <p>Baselines are only written when you ask. One whose hash no longer matches is ignored with a warning, and <code>-CreateBaseline</code> refuses to snapshot a scan that found anything CRITICAL.</p>
+    </div>
   </div>
-  <p><a href="sample-report.html">Open the sample report</a>. It is the real report from the second demo scan, which ran with <code>-CompareTo</code> against the first, so one finding carries a NEW badge.</p>
 </section>
 
-<section id="checks" aria-labelledby="checks-h">
-  <h2 id="checks-h">What it checks</h2>
-  <table class="t">
-    <tbody>
-      <tr><th scope="row">Processes</th><td>Invalid or missing signatures, Office apps starting a shell, programs running from temp folders, known attack tools, services running from user folders or with unquoted paths</td></tr>
-      <tr><th scope="row">Network</th><td>Listeners other machines can reach, connections on uncommon ports, hosts file, DNS servers, proxy and PAC settings, firewall profiles, WinRM and SSH listeners</td></tr>
-      <tr><th scope="row">Accounts</th><td>New, hidden and passwordless accounts, Administrators members, failed and RDP logons, copies of LSASS, SAM or NTDS.dit, LSA protection</td></tr>
-      <tr><th scope="row">File system</th><td>Run keys, Startup folders, IFEO debuggers, AppInit_DLLs, Winlogon, COM hijacks, WMI subscriptions, scheduled tasks (suspicious, hidden and ghost), BITS jobs, Defender exclusions, files in temp folders, alternate data streams, info-stealer leftovers, modified system binaries</td></tr>
-      <tr><th scope="row">Defenses</th><td>Cleared event logs, AMSI and ETW tampering, Defender or third-party antivirus state, tamper protection, PowerShell profiles and logging, root certificates checked against Microsoft's trusted list</td></tr>
-      <tr><th scope="row">Baseline</th><td>Everything new since your snapshot, plus changed services, Run values and task actions, and disabled accounts turned back on</td></tr>
-    </tbody>
-  </table>
-  <p>Each rule has a stable ID, such as <code>AIH-PROC-SUSPICIOUS-CHAIN</code>. You can silence one item, or a whole rule, in <code>config.json</code> and record why; the count of suppressed findings still appears in every summary. The full list is in <a href="https://github.com/TMHSDigital/Am-I-Hacked/blob/main/docs/RULES.md">docs/RULES.md</a>.</p>
+<section class="sec" id="verdict" aria-labelledby="verdict-h">
+  <div class="box"><h2 id="verdict-h">Reading the verdict</h2><span class="p" aria-hidden="true">[██████░░░░░░░░░░░░░░] 2/7</span></div>
+  <div class="cols">
+    <div class="prose">
+      <table class="t">
+        <thead><tr><th scope="col">Verdict</th><th scope="col">When</th><th scope="col">Exit</th></tr></thead>
+        <tbody>
+          <tr><th scope="row" class="m sev-c">COMPROMISED</th><td>At least one CRITICAL finding</td><td class="n">2</td></tr>
+          <tr><th scope="row" class="m">INCOMPLETE</th><td>No CRITICAL, but a check could not run (listed under Scan Coverage in the report)</td><td class="n">3</td></tr>
+          <tr><th scope="row" class="m sev-w">SUSPICIOUS</th><td>4 or more warnings</td><td class="n">1</td></tr>
+          <tr><th scope="row" class="m sev-w">CAUTION</th><td>1 to 3 warnings</td><td class="n">1</td></tr>
+          <tr><th scope="row" class="m sev-ok">CLEAN</th><td>None of the above</td><td class="n">0</td></tr>
+        </tbody>
+      </table>
+      <p>The rows are checked top to bottom, so a scan with warnings and a failed check is INCOMPLETE. Exit codes apply with <code>-CIMode</code> or in a non-interactive session; a run from an open window exits 0, or 3 if an output file could not be written.</p>
+    </div>
+    <div class="prose">
+      <table class="t">
+        <thead><tr><th scope="col">Line</th><th scope="col">Means</th></tr></thead>
+        <tbody>
+          <tr><th scope="row" class="m sev-c">[!!!] CRITICAL</th><td>A strong sign of compromise, or a core defense turned off. Read it now.</td></tr>
+          <tr><th scope="row" class="m sev-w">[ ! ] WARNING</th><td>Suspicious, or a weakened setting. Many have innocent explanations; each says what to check.</td></tr>
+          <tr><th scope="row" class="m sev-i">[ i ] INFO</th><td>Context worth knowing.</td></tr>
+        </tbody>
+      </table>
+      <p>The security score in the report starts at 100 and loses 25 per CRITICAL, 5 per warning and 0.5 per info.</p>
+    </div>
+  </div>
 </section>
 
-<section id="verdict" aria-labelledby="verdict-h">
-  <h2 id="verdict-h">Verdicts and exit codes</h2>
-  <table class="t">
-    <thead><tr><th scope="col">Verdict</th><th scope="col">When</th><th scope="col">Exit</th></tr></thead>
-    <tbody>
-      <tr><th scope="row"><span class="verdict bad">COMPROMISED</span></th><td>At least one CRITICAL finding</td><td class="n">2</td></tr>
-      <tr><th scope="row"><span class="verdict">INCOMPLETE</span></th><td>No CRITICAL, but a check could not run (listed under Scan Coverage in the report)</td><td class="n">3</td></tr>
-      <tr><th scope="row"><span class="verdict">SUSPICIOUS</span></th><td>4 or more warnings</td><td class="n">1</td></tr>
-      <tr><th scope="row"><span class="verdict">CAUTION</span></th><td>1 to 3 warnings</td><td class="n">1</td></tr>
-      <tr><th scope="row"><span class="verdict">CLEAN</span></th><td>None of the above</td><td class="n">0</td></tr>
-    </tbody>
-  </table>
-  <p>The rows are checked top to bottom, so a scan with warnings and a failed check is INCOMPLETE. The exit codes apply with <code>-CIMode</code> or in any non-interactive session; a run from an open window exits 0, or 3 if an output file could not be written. The security score in the report starts at 100 and loses 25 per CRITICAL, 5 per warning and 0.5 per info.</p>
+<section class="sec" id="report" aria-labelledby="report-h">
+  <div class="box"><h2 id="report-h">The report</h2><span class="p" aria-hidden="true">[█████████░░░░░░░░░░░] 3/7</span></div>
+  <div class="prose">
+    <p>Every scan writes one self-contained HTML file. It loads nothing from the network (a Content-Security-Policy enforces it), so you can open it offline or attach it to a ticket. Each finding shows its rule ID and item key, its ATT&amp;CK techniques, the raw details, and a remediation command you click to copy. Read the command before you run it.</p>
+  </div>
+  <div class="shots">
+    <img src="img/report-overview.png" width="1280" height="900" loading="lazy" alt="Sample report: verdict COMPROMISED, security score 4, counts of critical, warning and info findings, and 1 new and 1 resolved since the previous scan.">
+    <img src="img/report-findings.png" width="1280" height="900" loading="lazy" alt="Sample report findings: a CRITICAL process chain from WINWORD.EXE to powershell.exe and a new unsigned program in a temp folder, each with rule ID, key, MITRE badges and remediation.">
+  </div>
+  <p><a href="sample-report.html">Open the sample report</a>. It's the real report from the second demo scan, which ran with <code>-CompareTo</code> against the first, so the new finding carries a NEW badge.</p>
 </section>
 
-<section id="ci" aria-labelledby="ci-h">
-  <h2 id="ci-h">In CI or an agent</h2>
-  <p><code>-CIMode</code> turns off the banner and the browser, masks the computer name, user name and profile paths, and prints a one-line JSON summary after everything else. <code>-ExportJson</code> and <code>-ExportSarif</code> write the findings with stable rule IDs; <code>-CompareTo</code> takes a previous JSON export and counts what is new, unchanged and resolved.</p>
-<pre class="cmd" tabindex="0" aria-label="CI command"><span class="p">PS&gt; </span>.\AmIHacked.ps1 -CIMode -Offline -ExportJson -ExportSarif -CompareTo .\reports\last.json</pre>
-  <figure>
-<pre class="console short" id="ci-out" tabindex="0" aria-label="Console output of the sample scan in CI mode"><!--demo:console-ci-->Am I Hacked? v0.7.0 [ADMIN] 2026-12-16 21:40:48
+<section class="sec" id="checks" aria-labelledby="checks-h">
+  <div class="box"><h2 id="checks-h">What it checks</h2><span class="p" aria-hidden="true">[███████████░░░░░░░░░] 4/7</span></div>
+  <div class="mods">
+    <div class="mod"><h3>Processes <a href="rules/#m=Processes">rules</a></h3><p>Invalid or missing signatures, Office apps starting a shell, programs running from temp folders, known attack tools, services in user folders or with unquoted paths.</p></div>
+    <div class="mod"><h3>Network <a href="rules/#m=Network">rules</a></h3><p>Listeners other machines can reach, connections on uncommon ports, the hosts file, DNS servers, proxy and PAC settings, firewall profiles, WinRM and SSH listeners.</p></div>
+    <div class="mod"><h3>Accounts <a href="rules/#m=Accounts">rules</a></h3><p>New, hidden and passwordless accounts, Administrators members, failed and RDP logons, copies of LSASS, SAM or NTDS.dit, LSA protection.</p></div>
+    <div class="mod"><h3>File system <a href="rules/#m=FileSystem">rules</a></h3><p>Run keys, Startup folders, IFEO debuggers, AppInit_DLLs, Winlogon, COM hijacks, WMI subscriptions, suspicious, hidden and ghost scheduled tasks, BITS jobs, Defender exclusions, temp folders, alternate data streams, info-stealer leftovers, modified system binaries.</p></div>
+    <div class="mod"><h3>Defenses <a href="rules/#m=DefenseEvasion">rules</a></h3><p>Cleared event logs, AMSI and ETW tampering, Defender or third-party antivirus state, tamper protection, PowerShell profiles and logging, root certificates checked against Microsoft's trusted list.</p></div>
+    <div class="mod"><h3>Baseline <a href="rules/#m=Baseline">rules</a></h3><p>Everything new since your snapshot, plus changed services, Run values and task actions, and disabled accounts turned back on.</p></div>
+  </div>
+  <p class="prose" style="margin-top:1.2rem">Every rule has a stable ID such as <code>AIH-PROC-SUSPICIOUS-CHAIN</code>. Silence one item, or a whole rule, in <code>config.json</code> and record why; suppressed findings are still counted and listed in the report. <a href="rules/">Browse all <!--demo:rule-count-->121<!--/demo:rule-count--> rules</a>.</p>
+</section>
+
+<section class="sec" id="ci" aria-labelledby="ci-h">
+  <div class="box"><h2 id="ci-h">In CI or an agent</h2><span class="p" aria-hidden="true">[██████████████░░░░░░] 5/7</span></div>
+  <div class="cols">
+    <div class="prose">
+      <p><code>-CIMode</code> turns off the banner and the browser, masks the computer name, user name and profile paths, and prints a one-line JSON summary after everything else. <code>-ExportJson</code> and <code>-ExportSarif</code> write the findings with stable rule IDs. <code>-CompareTo</code> takes a previous JSON export and counts what is new, unchanged and resolved.</p>
+<pre class="code" tabindex="0"><span class="ps">PS&gt; </span>.\AmIHacked.ps1 -CIMode -Offline -ExportJson -ExportSarif -CompareTo .\reports\last.json</pre>
+      <p>The summary follows the line <code>---AMIHACKED-SUMMARY-JSON---</code>. Its keys are <code>verdict</code>, the counts, <code>incomplete</code>, <code>checkErrors</code>, <code>exports</code>, <code>changes</code>, <code>schemaVersion</code> and <code>version</code>; key order is not fixed.</p>
+    </div>
+    <figure class="term short" style="margin:0">
+      <div class="tb"><b>The same machine in CI, a day later</b><span>exit code <!--demo:ci-exit-->2<!--/demo:ci-exit--></span></div>
+<pre id="ci-out" tabindex="0" aria-label="Console output of the sample scan in CI mode: one new and one resolved finding"><!--demo:console-ci-->Am I Hacked? v0.7.0 [ADMIN] 2026-12-16 21:54:12
 <span class="c-darkgray">  [</span><span class="c-cyan">*</span><span class="c-darkgray">] </span>Config loaded (41 trusted companies, no API keys)
 <span class="c-darkgray">  [</span><span class="c-cyan">*</span><span class="c-darkgray">] </span><span class="c-yellow">OFFLINE MODE: API integrations disabled.</span>
 <span class="c-darkgray">  [</span><span class="c-cyan">*</span><span class="c-darkgray">] </span><span class="c-yellow">CI MODE: Agent-friendly output enabled (redact on, browser suppressed).</span>
@@ -238,7 +250,7 @@
 <span class="c-darkgray">  [</span><span class="c-yellow"> ! </span><span class="c-darkgray">] </span><span class="c-yellow">WARNING </span><span class="c-darkgray"> │ </span>New Defender Exclusion (Path): C:\Users\Public\Libraries
 <span class="c-darkgray">  [</span><span class="c-cyan">*</span><span class="c-darkgray">] </span>Baseline comparison complete.
 <span class="c-darkgray">  [</span><span class="c-cyan">*</span><span class="c-darkgray">] </span>Scanning 5 modules: Accounts, DefenseEvasion, FileSystem, Network, Processes
-<span class="c-darkgray">  [</span><span class="c-green">+</span><span class="c-darkgray">] </span><span class="c-darkgray">Done </span><span class="c-darkgray">0.3s</span>
+<span class="c-darkgray">  [</span><span class="c-green">+</span><span class="c-darkgray">] </span><span class="c-darkgray">Done </span><span class="c-darkgray">0.2s</span>
 
 <span class="c-darkcyan">  ┌──────────────────────────────────────────────────────┐</span>
 <span class="c-darkcyan">  │ </span><span class="c-cyan">Account &amp; Authentication                             </span><span class="c-darkcyan">│</span>
@@ -283,10 +295,10 @@
 <span class="c-darkcyan">  │ </span><span class="c-cyan">Generating Report                                    </span><span class="c-darkcyan">│</span>
 <span class="c-darkcyan">  │ </span><span class="c-red"> [████████████████████] 100% | 3C 4W 3I              </span><span class="c-darkcyan">│</span>
 <span class="c-darkcyan">  └──────────────────────────────────────────────────────┘</span>
-<span class="c-darkgray">  [</span><span class="c-cyan">*</span><span class="c-darkgray">] </span>HTML report generated: C:\Program Files\Am-I-Hacked\reports\AmIHacked_2026-12-16_214048.html
+<span class="c-darkgray">  [</span><span class="c-cyan">*</span><span class="c-darkgray">] </span>HTML report generated: C:\Program Files\Am-I-Hacked\reports\AmIHacked_2026-12-16_215412.html
 <span class="c-darkgray">  [</span><span class="c-green">+</span><span class="c-darkgray">] </span><span class="c-darkgray">Done </span><span class="c-darkgray">0.1s</span>
-<span class="c-darkgray">  [</span><span class="c-cyan">*</span><span class="c-darkgray">] </span><span class="c-green">JSON export saved to: C:\Program Files\Am-I-Hacked\reports\AmIHacked_2026-12-16_214048.json</span>
-<span class="c-darkgray">  [</span><span class="c-cyan">*</span><span class="c-darkgray">] </span><span class="c-green">SARIF export saved to: C:\Program Files\Am-I-Hacked\reports\AmIHacked_2026-12-16_214048.sarif</span>
+<span class="c-darkgray">  [</span><span class="c-cyan">*</span><span class="c-darkgray">] </span><span class="c-green">JSON export saved to: C:\Program Files\Am-I-Hacked\reports\AmIHacked_2026-12-16_215412.json</span>
+<span class="c-darkgray">  [</span><span class="c-cyan">*</span><span class="c-darkgray">] </span><span class="c-green">SARIF export saved to: C:\Program Files\Am-I-Hacked\reports\AmIHacked_2026-12-16_215412.sarif</span>
 
 
   +==============================================+
@@ -298,62 +310,64 @@
   | Suppressed 0                                |
   |                                              |
   | Total     10 findings                       |
-  | Duration  0.7s                              |
+  | Duration  0.5s                              |
   |                                              |
   | Report    See path below                    |
   +==============================================+
 
 <span class="c-red">  !! CRITICAL findings detected. Review the report immediately.</span>
 
-<span class="c-white">  C:\Program Files\Am-I-Hacked\reports\AmIHacked_2026-12-16_214048.html</span>
+<span class="c-white">  C:\Program Files\Am-I-Hacked\reports\AmIHacked_2026-12-16_215412.html</span>
 
 ---AMIHACKED-SUMMARY-JSON---
-{&quot;suppressedCritical&quot;:0,&quot;exports&quot;:{&quot;html&quot;:&quot;C:\\Program Files\\Am-I-Hacked\\reports\\AmIHacked_2026-12-16_214048.html&quot;,&quot;json&quot;:&quot;C:\\Program Files\\Am-I-Hacked\\reports\\AmIHacked_2026-12-16_214048.json&quot;,&quot;sarif&quot;:&quot;C:\\Program Files\\Am-I-Hacked\\reports\\AmIHacked_2026-12-16_214048.sarif&quot;,&quot;baseline&quot;:null},&quot;critical&quot;:3,&quot;checkErrors&quot;:[],&quot;reportPath&quot;:&quot;C:\\Program Files\\Am-I-Hacked\\reports\\AmIHacked_2026-12-16_214048.html&quot;,&quot;suppressed&quot;:0,&quot;warning&quot;:4,&quot;duration&quot;:0.7,&quot;verdict&quot;:&quot;COMPROMISED&quot;,&quot;info&quot;:3,&quot;incomplete&quot;:false,&quot;changes&quot;:{&quot;new&quot;:1,&quot;unchanged&quot;:9,&quot;resolved&quot;:1},&quot;total&quot;:10,&quot;version&quot;:&quot;0.7.0&quot;,&quot;schemaVersion&quot;:2}<!--/demo:console-ci--></pre>
-    <figcaption><b>Exhibit 2.</b> The second demo scan, in <code>-CIMode</code> against the first. A temp-folder program has appeared and the proxy has gone, so the summary counts 1 new and 1 resolved. Exit code <!--demo:ci-exit-->2<!--/demo:ci-exit-->.</figcaption>
-  </figure>
-  <p>The summary line starts after <code>---AMIHACKED-SUMMARY-JSON---</code>. Its keys are <code>verdict</code>, the counts, <code>incomplete</code>, <code>checkErrors</code>, <code>exports</code>, <code>changes</code>, <code>schemaVersion</code> and <code>version</code>; key order is not fixed.</p>
-</section>
-
-<section id="limits" aria-labelledby="limits-h">
-  <h2 id="limits-h">What it cannot tell you</h2>
-  <p class="limit">CLEAN means none of the checks fired. It does not mean the machine is clean: kernel rootkits and firmware implants can hide from anything running on the same system. If you have real reason to think you're compromised, disconnect it, keep the evidence, and treat it as an incident.</p>
-  <ul class="plain">
-    <li>It only reads. It never deletes, quarantines or changes anything; the only files it writes are its own reports and baselines, readable only by you, Administrators and SYSTEM.</li>
-    <li>Many warnings have innocent explanations. Each one says what to check.</li>
-    <li>Nothing goes to a third party unless you add API keys: then SHA-256 hashes of a few suspicious files go to VirusTotal, and the public IPs this machine is connected to (up to 30 a scan) go to AbuseIPDB. Reverse-DNS lookups go to your own resolver; <code>-Offline</code> turns all of these off.</li>
-    <li>Reports keep process command lines for investigation, with common secret shapes masked. Use <code>-Redact</code> before you share one.</li>
-  </ul>
-</section>
-
-<section id="verify" aria-labelledby="verify-h">
-  <h2 id="verify-h">Verify the download</h2>
-  <p>Each release has a zip and its SHA-256. Check the hash before you run anything from it, ideally on another machine.</p>
-<pre class="cmd" tabindex="0" aria-label="Commands to verify and unpack the release"><span class="p">PS&gt; </span>(Get-FileHash .\Am-I-Hacked-0.7.0.zip -Algorithm SHA256).Hash
-<span class="cm"># must equal the value in Am-I-Hacked-0.7.0.zip.sha256</span>
-<span class="p">PS&gt; </span>Expand-Archive .\Am-I-Hacked-0.7.0.zip -DestinationPath 'C:\Program Files'
-<span class="p">PS&gt; </span>Get-ChildItem 'C:\Program Files\Am-I-Hacked-0.7.0' -Recurse | Unblock-File</pre>
-  <div class="actions">
-    <a class="btn primary" href="https://github.com/TMHSDigital/Am-I-Hacked/releases/download/v0.7.0/Am-I-Hacked-0.7.0.zip">Am-I-Hacked-0.7.0.zip</a>
-    <a class="btn" href="https://github.com/TMHSDigital/Am-I-Hacked/releases/download/v0.7.0/Am-I-Hacked-0.7.0.zip.sha256">Its SHA-256</a>
-    <a class="btn" href="https://github.com/TMHSDigital/Am-I-Hacked/releases">All releases</a>
+{&quot;duration&quot;:0.5,&quot;incomplete&quot;:false,&quot;version&quot;:&quot;0.7.0&quot;,&quot;changes&quot;:{&quot;new&quot;:1,&quot;unchanged&quot;:9,&quot;resolved&quot;:1},&quot;schemaVersion&quot;:2,&quot;suppressedCritical&quot;:0,&quot;checkErrors&quot;:[],&quot;warning&quot;:4,&quot;critical&quot;:3,&quot;info&quot;:3,&quot;reportPath&quot;:&quot;C:\\Program Files\\Am-I-Hacked\\reports\\AmIHacked_2026-12-16_215412.html&quot;,&quot;verdict&quot;:&quot;COMPROMISED&quot;,&quot;total&quot;:10,&quot;exports&quot;:{&quot;html&quot;:&quot;C:\\Program Files\\Am-I-Hacked\\reports\\AmIHacked_2026-12-16_215412.html&quot;,&quot;json&quot;:&quot;C:\\Program Files\\Am-I-Hacked\\reports\\AmIHacked_2026-12-16_215412.json&quot;,&quot;sarif&quot;:&quot;C:\\Program Files\\Am-I-Hacked\\reports\\AmIHacked_2026-12-16_215412.sarif&quot;,&quot;baseline&quot;:null},&quot;suppressed&quot;:0}<!--/demo:console-ci--></pre>
+    </figure>
   </div>
 </section>
 
+<section class="sec" id="limits" aria-labelledby="limits-h">
+  <div class="box"><h2 id="limits-h">What it cannot tell you</h2><span class="p" aria-hidden="true">[█████████████████░░░] 6/7</span></div>
+  <div class="prose">
+    <p class="limit">CLEAN means none of the checks fired. It does not mean the machine is clean: kernel rootkits and firmware implants can hide from anything that runs on the same system. If you have real reason to think you're compromised, disconnect it, keep the evidence, and treat it as an incident.</p>
+    <ul class="list">
+      <li>It only reads. It never deletes, quarantines or changes anything. The only files it writes are its own reports and baselines, readable only by you, Administrators and SYSTEM.</li>
+      <li>Nothing goes to a third party unless you add API keys. With them, SHA-256 hashes of a few suspicious files go to VirusTotal, and the public IPs this machine is connected to (up to 30 a scan) go to AbuseIPDB. Reverse-DNS lookups go to your own resolver. <code>-Offline</code> turns all of these off.</li>
+      <li>Reports keep process command lines for investigation, with common secret shapes masked. Use <code>-Redact</code> before you share one.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="sec" id="verify" aria-labelledby="verify-h">
+  <div class="box"><h2 id="verify-h">Verify the download</h2><span class="p" aria-hidden="true">[████████████████████] 7/7</span></div>
+  <div class="prose">
+    <p>Each release has a zip and its SHA-256. Check the hash before you run anything from it, ideally on another machine.</p>
+<pre class="code" tabindex="0"><span class="ps">PS&gt; </span>(Get-FileHash .\Am-I-Hacked-0.7.0.zip -Algorithm SHA256).Hash
+<span class="cm"># must equal the value in Am-I-Hacked-0.7.0.zip.sha256</span>
+<span class="ps">PS&gt; </span>Expand-Archive .\Am-I-Hacked-0.7.0.zip -DestinationPath 'C:\Program Files'
+<span class="ps">PS&gt; </span>Get-ChildItem 'C:\Program Files\Am-I-Hacked-0.7.0' -Recurse | Unblock-File</pre>
+    <div class="btns">
+      <a class="btn go" href="https://github.com/TMHSDigital/Am-I-Hacked/releases/download/v0.7.0/Am-I-Hacked-0.7.0.zip">Am-I-Hacked-0.7.0.zip</a>
+      <a class="btn" href="https://github.com/TMHSDigital/Am-I-Hacked/releases/download/v0.7.0/Am-I-Hacked-0.7.0.zip.sha256">Its SHA-256</a>
+      <a class="btn" href="https://github.com/TMHSDigital/Am-I-Hacked/releases">All releases</a>
+    </div>
+  </div>
+</section>
+
+</div>
 </main>
 
 <footer>
-  <span>MIT licensed. Made by TMHSDigital.</span>
-  <nav aria-label="Project links">
-    <a href="https://github.com/TMHSDigital/Am-I-Hacked">GitHub</a>
-    <a href="https://github.com/TMHSDigital/Am-I-Hacked/issues/new?template=false_positive.md">Report a false positive</a>
-    <a href="https://github.com/TMHSDigital/Am-I-Hacked/security/policy">Report a vulnerability</a>
-  </nav>
+  <div class="wrap">
+    <span>MIT licensed. Made by TMHSDigital.</span>
+    <nav aria-label="Project">
+      <a href="https://github.com/TMHSDigital/Am-I-Hacked/blob/main/CHANGELOG.md">Changelog</a>
+      <a href="https://github.com/TMHSDigital/Am-I-Hacked/issues/new?template=false_positive.md">Report a false positive</a>
+      <a href="https://github.com/TMHSDigital/Am-I-Hacked/security/policy">Report a vulnerability</a>
+    </nav>
+  </div>
 </footer>
 
-</div>
-<script>
-  // Exhibit 2: start at the end, where the verdict and the JSON summary are
-  (function () { var el = document.getElementById("ci-out"); if (el) el.scrollTop = el.scrollHeight; })();
-</script>
+<script type="application/json" id="findings-data"><!--demo:findings-->[{"title":"New Scheduled Task: \\Microsoft\\Windows\\UpdateCheck","ruleId":"AIH-BASE-NEW-TASK","severity":"WARNING","description":"Scheduled task '\\Microsoft\\Windows\\UpdateCheck' was not present in the baseline from 2026-11-15 09:12:00 -05:00. Actions: 'C:\\Users\\Public\\Libraries\\updchk.exe -q'.","remediation":"If unexpected, disable it: Disable-ScheduledTask -TaskName 'UpdateCheck' -TaskPath '\\Microsoft\\Windows\\'","mitre":["T1053.005"]},{"title":"New Defender Exclusion (Path): C:\\Users\\Public\\Libraries","ruleId":"AIH-BASE-NEW-EXCLUSION","severity":"WARNING","description":"Defender exclusion 'C:\\Users\\Public\\Libraries' (Path) was not present in the baseline from 2026-11-15 09:12:00 -05:00. Attackers add exclusions to hide malware from scanning.","remediation":"If you didn't add it, remove it: Remove-MpPreference -ExclusionPath 'C:\\Users\\Public\\Libraries'","mitre":["T1562.001"]},{"title":"Admin Group: 2 members","ruleId":"AIH-ACCT-ADMIN-GROUP","severity":"INFO","description":"Local Administrators group contains 2 member(s): DESKTOP-DEMO\\Administrator, DESKTOP-DEMO\\analyst","remediation":"","mitre":[]},{"title":"LSA Protection Not Enabled","ruleId":"AIH-ACCT-LSA-PROTECTION","severity":"INFO","description":"LSASS process protection (RunAsPPL) is not enabled. This makes it easier for attackers to dump credentials from memory.","remediation":"Enable LSA Protection: Set registry HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa\\RunAsPPL to 1 and reboot.","mitre":["T1003.001"]},{"title":"Tamper Protection Not Fully Enabled","ruleId":"AIH-DE-TAMPER-PROTECTION","severity":"WARNING","description":"Windows Defender Tamper Protection is not in the expected state (Value: 4, Expected: 5). This makes it easier for malware to disable Defender.","remediation":"Enable Tamper Protection through Windows Security \u003e Virus \u0026 threat protection settings.","mitre":["T1562.001"]},{"title":"Autorun Entry: OneDrive","ruleId":"AIH-FS-AUTORUN","severity":"INFO","description":"Autorun at 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run': 'OneDrive' = '\"C:\\Users\\analyst\\AppData\\Local\\Microsoft\\OneDrive\\OneDrive.exe\" /background'","remediation":"","mitre":["T1547.001"]},{"title":"Defender Exclusion (Path): C:\\Users\\Public\\Libraries","ruleId":"AIH-FS-DEFENDER-EXCLUSION-PATH","severity":"WARNING","description":"Windows Defender is configured to exclude path 'C:\\Users\\Public\\Libraries' from scanning. Attackers commonly add exclusions to hide malware.","remediation":"If you didn't add this exclusion, remove it: Remove-MpPreference -ExclusionPath 'C:\\Users\\Public\\Libraries'","mitre":["T1562.001"]},{"title":"Unusual Listening Port: 4444 (powershell.exe)","ruleId":"AIH-NET-UNUSUAL-LISTENER","severity":"CRITICAL","description":"Process 'powershell.exe' (PID: 7312) is listening on port 4444 on network-reachable addresses (0.0.0.0). The port is not in the common/trusted list, or the program using it is not a signed system or installed program.","remediation":"Verify this listener is expected. If you don't recognize the process or port, investigate further. Use 'netstat -ano | findstr 4444' for details.","mitre":["T1571"]},{"title":"System Proxy Enabled: 127.0.0.1:8899","ruleId":"AIH-NET-SYSTEM-PROXY","severity":"WARNING","description":"A system-wide proxy is configured: '127.0.0.1:8899'. If you didn't set this, malware may be intercepting your traffic.","remediation":"If you didn't configure this proxy, disable it: Settings \u003e Network \u003e Proxy. Then investigate how it was enabled.","mitre":["T1090"]},{"title":"Suspicious Process Chain: WINWORD.EXE → powershell.exe","ruleId":"AIH-PROC-SUSPICIOUS-CHAIN","severity":"CRITICAL","description":"Detected 'WINWORD.EXE' (PID: 5120) spawning 'powershell.exe' (PID: 7312). This is a common technique used by macro-based malware and document exploits.","remediation":"This is a strong indicator of compromise. Immediately investigate: 1) Check if you opened a suspicious document, 2) Kill the child process, 3) Run a full antivirus scan, 4) Check for persistence mechanisms.","mitre":["T1059.001","T1204.002"]}]<!--/demo:findings--></script>
+<script src="site.js"></script>
 </body>
 </html>
