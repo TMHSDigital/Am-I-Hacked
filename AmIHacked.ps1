@@ -495,7 +495,7 @@ if ($script:NonInteractive) {
     Write-Host "  +$hbar+"
 
     function Write-SummaryLine { param($Label, $Value, $Width)
-        $line = "  | $Label$Value".PadRight($Width + 3) + " |"
+        $line = "  | $Label$Value".PadRight($Width + 4) + " |"
         Write-Host $line
     }
 

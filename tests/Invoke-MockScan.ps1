@@ -1572,6 +1572,11 @@ try {
         }
         $ciOutputStr = $ciOutput -join "`n"
 
+        Write-TestHeader "CIMode Verdict Box"
+        $boxLines = @($ciOutput | ForEach-Object { "$_" } | Where-Object { $_ -match '^  [+|]' })
+        $boxLengths = @($boxLines | ForEach-Object { $_.Length } | Sort-Object -Unique)
+        Assert-True ($boxLines.Count -ge 10 -and $boxLengths.Count -eq 1) "Every line of the -CIMode verdict box has the same length" "$($boxLines.Count) lines, lengths: $($boxLengths -join ',')"
+
         Write-TestHeader "CIMode Redaction"
         $identityValues = @($env:USERNAME, $env:COMPUTERNAME, $env:USERDOMAIN) | Where-Object { $_ } | Select-Object -Unique
         $leaks = @($ciOutput | ForEach-Object { "$_" } | Where-Object { $line = $_; @($identityValues | Where-Object { $line -match [regex]::Escape($_) }).Count -gt 0 })
