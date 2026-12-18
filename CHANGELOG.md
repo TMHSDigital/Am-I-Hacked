@@ -4,9 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.7.1] - 2026-12-18
 
 ### Security
+This release fixes the following published advisory (all versions before 0.7.1 are affected; upgrade to 0.7.1):
+- [GHSA-rp83-gr88-hf5v](https://github.com/TMHSDigital/Am-I-Hacked/security/advisories/GHSA-rp83-gr88-hf5v) (low): Pinned baseline that has been deleted or moved is reported only as INFO
+
 - **Elevated scans refuse files non-administrators can change** -- when the window is elevated and the scripts, modules or config the scan would load can be changed by a non-administrator account, the scan prints those paths and exits with code 4 before loading anything else. `-AllowWritableToolFolder` scans anyway, records `AIH-GEN-TOOL-FOLDER-WRITABLE` and ends INCOMPLETE. A writable baseline is still only a WARNING. The quick start now installs to `C:\Program Files\Am-I-Hacked` (#90)
 - **The cached Microsoft root list is verified before it is trusted** -- the authroot CTL that decides which root certificates count as part of the Microsoft root program must carry a valid signature that chains to a Microsoft root, and its roots are read from the list's structure instead of by pattern matching. A list that fails is not trusted and is reported as CRITICAL (`AIH-DE-AUTHROOT-CTL-INVALID`, 122 rules in total) (#91)
 - **A pinned baseline that is missing is no longer just an INFO** -- a scan with `-BaselineHash` whose baseline file was deleted or moved raises a WARNING (`AIH-GEN-BASELINE-NOT-FOUND`) and ends INCOMPLETE (exit 3 in `-CIMode`), so deleting the baseline cannot quietly switch change detection off. Without `-BaselineHash`, a missing baseline is still the INFO `No Baseline Found`
