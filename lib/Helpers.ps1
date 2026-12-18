@@ -336,23 +336,46 @@ function ConvertTo-ExportValue {
     return "$Value"
 }
 
+function Test-ProcessElevated {
+    <# True when this process runs with an elevated (Administrators) token. #>
+    return ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
+        [Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
 function Set-PrivateAcl {
     <#
         Replaces a file's or folder's ACL with one that grants only the current user, Administrators and SYSTEM
         (no inherited entries). Reports and baselines describe the machine and can contain command lines and names.
+        -UserAccess sets what the current user gets (Administrators and SYSTEM always get full control):
+          Full      full control
+          Read      read only (a baseline written by an elevated scan: code running as the user cannot change or delete it)
+          NoDelete  a folder: list, read and add files, and full control of files that inherit from it, but no deleting
+                    or renaming the folder or files that set their own access (the elevated reports folder)
     #>
-    param([string]$Path)
+    param([string]$Path, [ValidateSet("Full", "Read", "NoDelete")][string]$UserAccess = "Full")
     try {
         $acl = Get-Acl -LiteralPath $Path -ErrorAction Stop
         $acl.SetAccessRuleProtection($true, $false)
         foreach ($rule in @($acl.Access)) { [void]$acl.RemoveAccessRule($rule) }
         $isDir = Test-Path -LiteralPath $Path -PathType Container
         $inherit = if ($isDir) { [System.Security.AccessControl.InheritanceFlags]"ContainerInherit, ObjectInherit" } else { [System.Security.AccessControl.InheritanceFlags]::None }
-        foreach ($sid in @([Security.Principal.WindowsIdentity]::GetCurrent().User.Value, "S-1-5-32-544", "S-1-5-18")) {
-            $rule = New-Object System.Security.AccessControl.FileSystemAccessRule(
-                (New-Object System.Security.Principal.SecurityIdentifier $sid), "FullControl", $inherit,
-                [System.Security.AccessControl.PropagationFlags]::None, "Allow")
-            $acl.AddAccessRule($rule)
+        $none = [System.Security.AccessControl.PropagationFlags]::None
+        $userSid = New-Object System.Security.Principal.SecurityIdentifier ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
+        foreach ($sid in @("S-1-5-32-544", "S-1-5-18")) {
+            $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule(
+                (New-Object System.Security.Principal.SecurityIdentifier $sid), "FullControl", $inherit, $none, "Allow")))
+        }
+        switch ($UserAccess) {
+            "Full" { $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($userSid, "FullControl", $inherit, $none, "Allow"))) }
+            "Read" { $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($userSid, "ReadAndExecute, Synchronize", $inherit, $none, "Allow"))) }
+            "NoDelete" {
+                $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($userSid, "ReadAndExecute, Write, Synchronize",
+                    [System.Security.AccessControl.InheritanceFlags]::None, $none, "Allow")))
+                if ($isDir) {
+                    $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($userSid, "Modify, Synchronize", $inherit,
+                        [System.Security.AccessControl.PropagationFlags]::InheritOnly, "Allow")))
+                }
+            }
         }
         Set-Acl -LiteralPath $Path -AclObject $acl -ErrorAction Stop
     } catch {
@@ -365,13 +388,13 @@ function Write-OutputFile {
         Writes UTF-8 text (no BOM) atomically: to a temporary file next to the target, then renamed over it,
         so a failure never leaves a truncated report, export or baseline. Throws when the write fails.
     #>
-    param([string]$Path, [string]$Content)
+    param([string]$Path, [string]$Content, [ValidateSet("Full", "Read")][string]$UserAccess = "Full")
     if (Test-Path -LiteralPath $Path -PathType Container) { throw "Cannot write '$Path': a folder with that name exists." }
     $tmp = "$Path.tmp-$PID"
     try {
         [System.IO.File]::WriteAllText($tmp, $Content, [System.Text.UTF8Encoding]::new($false))
         Move-Item -LiteralPath $tmp -Destination $Path -Force -ErrorAction Stop
-        Set-PrivateAcl $Path
+        Set-PrivateAcl $Path -UserAccess $UserAccess
     } catch {
         Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
         throw
@@ -1828,7 +1851,9 @@ function Export-Baseline {
         $snapshot = Get-BaselineSnapshot
         foreach ($k in $snapshot.Keys) { $baseline[$k] = $snapshot[$k] }
 
-        Write-OutputFile -Path $FilePath -Content ($baseline | ConvertTo-Json -Depth 5)
+        # Elevated: read-only for the user's own account, so code running as that user cannot edit or delete it
+        $userAccess = if (Test-ProcessElevated) { "Read" } else { "Full" }
+        Write-OutputFile -Path $FilePath -Content ($baseline | ConvertTo-Json -Depth 5) -UserAccess $userAccess
         Write-Status "Baseline snapshot saved to: $FilePath"
         $baselineSha = (Get-FileHash -Path $FilePath -Algorithm SHA256).Hash
         Write-Status "Baseline SHA-256: $baselineSha" -Color Green

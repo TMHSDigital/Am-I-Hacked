@@ -28,7 +28,8 @@
     -OutputPath is used when present.
 .PARAMETER BaselineHash
     SHA-256 of the baseline file, as printed by -CreateBaseline. If the baseline's hash differs,
-    it is not used and a WARNING is raised.
+    it is not used and a WARNING is raised. If the baseline is missing, a WARNING is raised and
+    the verdict is INCOMPLETE.
 .PARAMETER CompareTo
     A previous -ExportJson file. Findings are matched against it by rule ID and key: new ones get a NEW badge in the
     HTML report, the console, report and CI summary show new/unchanged/resolved counts, and the JSON export marks each
@@ -124,21 +125,36 @@ $script:Version = "0.7.0"
 function Get-NonAdminWriter {
     <#
         Principals other than SYSTEM, Administrators and TrustedInstaller that can change a file or folder
-        (write, append/create, change permissions or take ownership), including a non-admin owner.
+        (write, append/create, change permissions or take ownership), including a non-admin owner. -Rights sets
+        which access rights count (default 0xC0006: WriteData/CreateFiles, AppendData, ChangePermissions, TakeOwnership).
     #>
-    param([string]$Path)
+    param([string]$Path, [int64]$Rights = 0xC0006)
     $trusted = @("S-1-5-18", "S-1-5-32-544", "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464", "S-1-3-0")
     try { $acl = Get-Acl -LiteralPath $Path -ErrorAction Stop } catch { return @() }
     $writers = @()
     foreach ($ace in @($acl.Access)) {
         if ("$($ace.AccessControlType)" -ne "Allow") { continue }
         if ($ace.PropagationFlags -band [System.Security.AccessControl.PropagationFlags]::InheritOnly) { continue }
-        if (([int64]$ace.FileSystemRights -band 0xC0006) -eq 0) { continue }   # WriteData/CreateFiles, AppendData, ChangePermissions, TakeOwnership
+        if (([int64]$ace.FileSystemRights -band $Rights) -eq 0) { continue }
         $sid = try { $ace.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } catch { "$($ace.IdentityReference)" }
         if ($sid -notin $trusted) { $writers += "$($ace.IdentityReference)" }
     }
     $ownerSid = try { (New-Object Security.Principal.NTAccount $acl.Owner).Translate([Security.Principal.SecurityIdentifier]).Value } catch { "" }
     if ($ownerSid -and $ownerSid -notin $trusted) { $writers += "$($acl.Owner) (owner)" }
+    return @($writers | Sort-Object -Unique)
+}
+
+function Get-BaselineWriter {
+    <#
+        Non-administrators that can change, replace or remove a baseline file: write or delete the file, delete or
+        rename the folder it is in (or entries in it), or delete entries in the folder above it.
+    #>
+    param([string]$Path)
+    $folder = Split-Path -Parent $Path
+    $parent = if ($folder) { Split-Path -Parent $folder }
+    $writers = @(Get-NonAdminWriter $Path -Rights 0xD0006)                         # + Delete
+    if ($folder) { $writers += @(Get-NonAdminWriter $folder -Rights 0xD0040) }    # Delete, DeleteSubdirectoriesAndFiles, ChangePermissions, TakeOwnership
+    if ($parent) { $writers += @(Get-NonAdminWriter $parent -Rights 0xC0040) }    # DeleteSubdirectoriesAndFiles, ChangePermissions, TakeOwnership
     return @($writers | Sort-Object -Unique)
 }
 
@@ -149,7 +165,7 @@ $runningElevated = ([Security.Principal.WindowsPrincipal] [Security.Principal.Wi
 
 # Elevated: the code and config this run loads must not be changeable by non-administrators, or code running as the
 # normal user could change what runs as admin. The auto-compared baseline is data (and -BaselineHash pins it): a
-# writable one is reported, not refused, because a baseline written by an elevated scan is owned by its own user.
+# writable one is reported, not refused (baselines written by scans before 0.7.1 grant their own user full access).
 $writableCode = @()
 $writableBaseline = @()
 if ($runningElevated) {
@@ -163,7 +179,7 @@ if ($runningElevated) {
     })
     $autoBaseline = Join-Path $OutputPath "baseline_latest.json"
     if (Test-Path -LiteralPath $autoBaseline) {
-        $w = @(Get-NonAdminWriter $autoBaseline)
+        $w = @(Get-BaselineWriter $autoBaseline)
         if ($w.Count -gt 0) { $writableBaseline = @([PSCustomObject]@{ Path = $autoBaseline; Writers = $w -join ", " }) }
     }
     if ($writableCode.Count -gt 0 -and -not $AllowWritableToolFolder) {
@@ -278,12 +294,17 @@ if ($writableLoaded.Count -gt 0) {
     $writableDescription = if ($writableCode.Count -gt 0) {
         "This scan ran as Administrator with -AllowWritableToolFolder, although $($writableLoaded.Count) of the files and folders it loads (scripts, modules, config or baseline) can be changed by non-administrator accounts ($writableSummary). Anything running as that user could have changed what this scan ran or reported, so its results cannot be trusted."
     } else {
-        "This scan runs as Administrator, but the baseline it compares against can be changed by non-administrator accounts ($writableSummary). Anything running as that user could edit or delete it to hide changes. Pin it with -BaselineHash so an edited baseline is detected."
+        "This scan runs as Administrator, but the baseline it compares against can be changed or deleted by non-administrator accounts ($writableSummary). Anything running as that user could edit or delete it to hide changes. Pin it with -BaselineHash so an edited or deleted baseline is detected."
+    }
+    $writableRemediation = if ($writableCode.Count -gt 0) {
+        "Copy the tool to a folder only administrators can change, from an elevated window, and scan from there: Copy-Item -Recurse $(ConvertTo-PSLiteral $PSScriptRoot) `"`$env:ProgramFiles\Am-I-Hacked`". Pin baselines with -BaselineHash."
+    } else {
+        "On a known-clean system, create the baseline again from an elevated window with -CreateBaseline: a baseline written by an elevated scan is read-only for your account, in a reports folder it cannot delete from. Keep the tool in a folder only administrators can change, and pin the baseline with -BaselineHash."
     }
     Add-Finding -Severity "WARNING" -Category "General" -RuleId "AIH-GEN-TOOL-FOLDER-WRITABLE" -Key "$PSScriptRoot" `
         -Title "Scanner Files Writable by Non-Administrators" `
         -Description $writableDescription `
-        -Remediation "Copy the tool to a folder only administrators can change, from an elevated window, and scan from there: Copy-Item -Recurse $(ConvertTo-PSLiteral $PSScriptRoot) `"`$env:ProgramFiles\Am-I-Hacked`". Pin baselines with -BaselineHash." `
+        -Remediation $writableRemediation `
         -Details @{ WritablePaths = @($writableLoaded | ForEach-Object { "$($_.Path) [$($_.Writers)]" }) } `
         -MITRE @("T1574")
 }
@@ -365,11 +386,19 @@ if ('Baseline' -notin $SkipModules) {
         $script:ModuleTotal++
         Write-Section "Baseline Comparison"
         Compare-Baseline -BaselinePath $defaultBaselinePath -ExpectedHash $BaselineHash
-    } elseif ($BaselinePath) {
+    } elseif ($BaselinePath -or $BaselineHash) {
+        # A pinned baseline that is gone was deleted or moved: deleting it must not quietly switch change detection off
+        $missingBaseline = if ($BaselinePath) { $BaselinePath } else { $defaultBaselinePath }
+        $missingDescription = if ($BaselinePath) { "The baseline given with -BaselinePath does not exist: '$BaselinePath'. No baseline comparison was done." } else {
+            "-BaselineHash was given, but there is no baseline at '$defaultBaselinePath'. The baseline was deleted or moved, so no baseline comparison was done." }
+        if ($BaselineHash) { $missingDescription += " If you did not remove it, something else may have, to hide changes made since it was created." }
         Add-Finding -Severity "WARNING" -Category "General" -RuleId "AIH-GEN-BASELINE-NOT-FOUND" -Title "Baseline File Not Found" `
-            -Description "The baseline given with -BaselinePath does not exist: '$BaselinePath'. No baseline comparison was done." `
-            -Remediation "Check the path, or create a baseline on a known-clean system with: .\AmIHacked.ps1 -CreateBaseline" `
+            -Key "$missingBaseline" `
+            -Description $missingDescription `
+            -Remediation "Check the path, restore the baseline from an off-machine copy, or create a new one on a known-clean system with: .\AmIHacked.ps1 -CreateBaseline" `
+            -Details @{ Path = $missingBaseline; ExpectedHash = $BaselineHash } `
             -MITRE @("T1565.001")
+        if ($BaselineHash) { Add-CheckError -Module "Baseline" -Check "Pinned baseline" -Reason "-BaselineHash was given, but the baseline file does not exist." }
     } elseif (-not $CreateBaseline) {
         Add-Finding -Severity "INFO" -Category "General" -RuleId "AIH-GEN-NO-BASELINE" -Title "No Baseline Found" `
             -Description "No baseline snapshot exists for comparison. Run with -CreateBaseline on a known-clean system to enable change detection on future scans." `
@@ -455,10 +484,15 @@ Write-Section "Generating Report"
 
 . (Join-Path $PSScriptRoot "lib\ReportGenerator.ps1")
 
+# Elevated: your account may add and remove reports but not delete the folder or files it cannot change (the baseline)
+$reportsFolderAccess = if ($runningElevated) { "NoDelete" } else { "Full" }
 if (-not (Test-Path $OutputPath)) {
     New-Item -ItemType Directory -Path $OutputPath -Force | Out-Null
     # A folder this run created holds only reports: restrict it (an existing folder you chose keeps its ACL; each file is restricted)
-    Set-PrivateAcl $OutputPath
+    Set-PrivateAcl $OutputPath -UserAccess $reportsFolderAccess
+} elseif ($runningElevated -and $OutputPath -eq (Join-Path $PSScriptRoot "reports")) {
+    # The tool's own reports folder (created by an older version or a scan without elevation)
+    Set-PrivateAcl $OutputPath -UserAccess $reportsFolderAccess
 }
 
 $timestamp = $script:StartTime.ToString("yyyy-MM-dd_HHmmss")

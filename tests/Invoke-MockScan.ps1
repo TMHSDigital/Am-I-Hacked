@@ -384,6 +384,38 @@ try {
     . ([scriptblock]::Create($writerFn.Extent.Text))
     Assert-True (@(Get-NonAdminWriter $testTempDir).Count -gt 0 -and @(Get-NonAdminWriter (Join-Path $env:SystemRoot "System32\kernel32.dll")).Count -eq 0) "Files a normal user can change are told apart from administrator-only system files"
 
+    Write-TestHeader "Baseline Access After An Elevated Scan"
+    $bwFn = $mainAst.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq "Get-BaselineWriter" }, $false)
+    . ([scriptblock]::Create($bwFn.Extent.Text))
+    # What an elevated scan sets up: the tool folder and reports folder without delete rights for the user, the baseline read-only
+    $hRoot = Join-Path $testTempDir "acl_hardened"
+    $hDir = Join-Path $hRoot "reports"
+    New-Item -ItemType Directory -Path $hDir -Force | Out-Null
+    Set-PrivateAcl $hRoot -UserAccess NoDelete
+    Set-PrivateAcl $hDir -UserAccess NoDelete
+    $hBase = Join-Path $hDir "baseline_latest.json"
+    Write-OutputFile -Path $hBase -Content "{}" -UserAccess Read
+    $userAces = { param($p) @((Get-Acl -LiteralPath $p).Access | Where-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -eq $me }) }
+    $fileBits = 0; foreach ($a in (& $userAces $hBase)) { $fileBits = $fileBits -bor [int64]$a.FileSystemRights }
+    $dirAces = @(& $userAces $hDir)
+    $dirBits = 0; foreach ($a in @($dirAces | Where-Object { -not ($_.PropagationFlags -band [System.Security.AccessControl.PropagationFlags]::InheritOnly) })) { $dirBits = $dirBits -bor [int64]$a.FileSystemRights }
+    Assert-True (($fileBits -band 0xD0006) -eq 0 -and ($fileBits -band 0x1) -ne 0) "A baseline written elevated is read-only for the user's own account" ("0x{0:X}" -f $fileBits)
+    Assert-True (($dirBits -band 0xD0040) -eq 0 -and ($dirBits -band 0x2) -ne 0 -and @($dirAces | Where-Object { $_.PropagationFlags -band [System.Security.AccessControl.PropagationFlags]::InheritOnly }).Count -eq 1) "The elevated reports folder lets the user add reports but not delete or rename entries" ("0x{0:X}" -f $dirBits)
+    Assert-True (@(Get-BaselineWriter $hBase | Where-Object { $_ -notlike "* (owner)" }).Count -eq 0 -and @(Get-BaselineWriter $aclFile | Where-Object { $_ -notlike "* (owner)" }).Count -gt 0) "A protected baseline is not reported as writable; one in a folder the user can delete from is" ((@(Get-BaselineWriter $hBase) + "|" + @(Get-BaselineWriter $aclFile)) -join ", ")
+    $hReport = Join-Path $hDir "AmIHacked_acl.json"
+    $reportOk = try { Write-OutputFile -Path $hReport -Content "{}"; Remove-Item -LiteralPath $hReport -Force -ErrorAction Stop; -not (Test-Path -LiteralPath $hReport) } catch { $false }
+    Assert-True $reportOk "Reports can still be written and removed in the elevated reports folder"
+    if (-not (Test-ProcessElevated)) {
+        $editDenied = try { [System.IO.File]::WriteAllText($hBase, "[]"); $false } catch { $true }
+        $delDenied = try { Remove-Item -LiteralPath $hBase -Force -ErrorAction Stop; $false } catch { $true }
+        $renDenied = try { Rename-Item -LiteralPath $hDir -NewName "reports_moved" -ErrorAction Stop; $false } catch { $true }
+        Assert-True ($editDenied -and $delDenied -and $renDenied -and (Test-Path -LiteralPath $hBase)) "Without elevation the user cannot edit, delete or move away that baseline" "edit=$editDenied delete=$delDenied rename=$renDenied"
+    } else {
+        Write-Host "  [SKIP] Denial of edit/delete/rename is checked in a session without elevation" -ForegroundColor Yellow
+    }
+    # Give the user full access back so the test folder can be cleaned up
+    Set-PrivateAcl $hBase; Set-PrivateAcl $hDir; Set-PrivateAcl $hRoot
+
     Write-TestHeader "Report Escaping And Copy Commands"
     $escFindings = [System.Collections.ArrayList]::new()
     $escFindings.Add([PSCustomObject]@{ Severity = "WARNING"; Category = "Unit"; Title = "e1"; Description = "a <script>x</script> b"; Remediation = "If unexpected, disable it: Disable-ScheduledTask -TaskName 'T' -TaskPath '\'"; Details = @{ P = '</pre><script>1</script>' }; MITRE = @("T1059.001") }) | Out-Null
@@ -1796,6 +1828,27 @@ try {
         $bJson = Get-ChildItem $bdir -Filter "AmIHacked_*.json" | Select-Object -First 1
         $bFindings = if ($bJson) { @((Get-Content $bJson.FullName -Raw | ConvertFrom-Json).Findings) } else { @() }
         Assert-True ((Test-Path (Join-Path $bdir "baseline_latest.json")) -and $bJson -and @($bFindings | Where-Object { $_.RuleId -eq "AIH-GEN-NO-BASELINE" }).Count -eq 0) "A baseline created with -OutputPath is auto-compared by later scans with the same -OutputPath"
+
+        Write-TestHeader "Pinned Baseline That Was Deleted"
+        $pinHash = (Get-FileHash -LiteralPath (Join-Path $bdir "baseline_latest.json") -Algorithm SHA256).Hash
+        $pinDir = Join-Path $testTempDir "reports_pinned_deleted"
+        New-Item -ItemType Directory -Path $pinDir -Force | Out-Null
+        $pinOut = & "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $pinDir -Offline -CIMode -ExportJson -BaselineHash $pinHash -SkipModules Processes,Network,Accounts,FileSystem,DefenseEvasion *>&1
+        $pinExit = $LASTEXITCODE
+        $pinSummary = $null
+        try { $pinSummary = (($pinOut -join "`n") -split "---AMIHACKED-SUMMARY-JSON---")[-1].Trim() | ConvertFrom-Json } catch {}
+        $pinJson = Get-ChildItem $pinDir -Filter "AmIHacked_*.json" | Select-Object -First 1
+        $pinFindings = if ($pinJson) { @((Get-Content $pinJson.FullName -Raw | ConvertFrom-Json).Findings) } else { @() }
+        $pinWarn = @($pinFindings | Where-Object { $_.RuleId -eq "AIH-GEN-BASELINE-NOT-FOUND" -and $_.Severity -eq "WARNING" })
+        Assert-True ($pinExit -eq 3 -and $pinSummary.verdict -eq "INCOMPLETE" -and @($pinSummary.checkErrors) -contains "Baseline/Pinned baseline" -and $pinWarn.Count -eq 1 -and @($pinFindings | Where-Object { $_.RuleId -eq "AIH-GEN-NO-BASELINE" }).Count -eq 0) "A -BaselineHash scan whose baseline is missing raises a WARNING and ends INCOMPLETE" "exit=$pinExit verdict=$($pinSummary.verdict) errors=$(@($pinSummary.checkErrors) -join ',') warn=$($pinWarn.Count)"
+        $noPinDir = Join-Path $testTempDir "reports_no_pin"
+        New-Item -ItemType Directory -Path $noPinDir -Force | Out-Null
+        $noPinOut = & "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $noPinDir -Offline -CIMode -ExportJson -SkipModules Processes,Network,Accounts,FileSystem,DefenseEvasion *>&1
+        $noPinSummary = $null
+        try { $noPinSummary = (($noPinOut -join "`n") -split "---AMIHACKED-SUMMARY-JSON---")[-1].Trim() | ConvertFrom-Json } catch {}
+        $noPinJson = Get-ChildItem $noPinDir -Filter "AmIHacked_*.json" | Select-Object -First 1
+        $noPinFindings = if ($noPinJson) { @((Get-Content $noPinJson.FullName -Raw | ConvertFrom-Json).Findings) } else { @() }
+        Assert-True (@($noPinSummary.checkErrors) -notcontains "Baseline/Pinned baseline" -and @($noPinFindings | Where-Object { $_.RuleId -eq "AIH-GEN-NO-BASELINE" -and $_.Severity -eq "INFO" }).Count -eq 1 -and @($noPinFindings | Where-Object { $_.RuleId -eq "AIH-GEN-BASELINE-NOT-FOUND" }).Count -eq 0) "Without -BaselineHash a missing baseline is still only an INFO" "errors=$(@($noPinSummary.checkErrors) -join ',')"
 
         $wow64Ps = Join-Path $env:SystemRoot "SysWOW64\WindowsPowerShell\v1.0\powershell.exe"
         if ([Environment]::Is64BitOperatingSystem -and (Test-Path $wow64Ps)) {

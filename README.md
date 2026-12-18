@@ -63,7 +63,7 @@ cd "$env:ProgramFiles\Am-I-Hacked-x.y.z"
 
 The report opens in your browser when the scan finishes. Findings are color-coded by severity, tagged with MITRE ATT&CK technique IDs, and include copy-paste remediation commands.
 
-Keep the tool in a folder only administrators can change, such as `C:\Program Files\Am-I-Hacked`. An elevated scan refuses to run, and exits with code 4, when the code and config it loads (scripts, modules, config folder and file) can be changed by non-administrator accounts, which is the case for a clone in your user profile: code running as your normal account could otherwise change what the scan runs as administrator. `-AllowWritableToolFolder` scans anyway, and the verdict is then INCOMPLETE. A baseline that non-administrators can change is reported with a WARNING instead (pin it with `-BaselineHash`). Scans without elevation are not affected.
+Keep the tool in a folder only administrators can change, such as `C:\Program Files\Am-I-Hacked`. An elevated scan refuses to run, and exits with code 4, when the code and config it loads (scripts, modules, config folder and file) can be changed by non-administrator accounts, which is the case for a clone in your user profile: code running as your normal account could otherwise change what the scan runs as administrator. `-AllowWritableToolFolder` scans anyway, and the verdict is then INCOMPLETE. A baseline that non-administrators can change or delete is reported with a WARNING instead (pin it with `-BaselineHash`). A baseline created from an elevated window is read-only for your account, in a reports folder it cannot delete from. Scans without elevation are not affected.
 
 > [!TIP]
 > **Script blocked?** Run it once with a process-scoped bypass: `powershell -ExecutionPolicy Bypass -File .\AmIHacked.ps1`. Details in the [FAQ](#faq--troubleshooting).
@@ -83,7 +83,7 @@ Keep the tool in a folder only administrators can change, such as `C:\Program Fi
 Baselines let the scan report what changed since a known-clean state. New ports, services, accounts, Administrators members, autorun entries, Startup folder items, scheduled tasks, Defender exclusions, IFEO debuggers, WMI event subscriptions and trusted root certificates are flagged against your snapshot. Changed services (path, account, start mode), changed Run values, changed task actions and re-enabled accounts are flagged too.
 
 > Baselines are only written when you pass `-CreateBaseline`. A scan of a compromised system never overwrites your clean baseline, and `-CreateBaseline` refuses to snapshot a scan that found CRITICAL findings unless you add `-Force`.
-> Anything with write access to the `reports` folder could still edit it, so keep the SHA-256 printed by `-CreateBaseline` (or a copy of the baseline) on removable or remote storage and pass it back with `-BaselineHash`. Scans also report an INFO when the baseline file was modified after it was created.
+> Anything with write access to the `reports` folder could still edit or delete it, so keep the SHA-256 printed by `-CreateBaseline` (or a copy of the baseline) on removable or remote storage and pass it back with `-BaselineHash`: an edited baseline is then ignored with a WARNING, and a missing one gives a WARNING and an INCOMPLETE verdict. Scans also report an INFO when the baseline file was modified after it was created.
 
 </details>
 
@@ -205,7 +205,7 @@ If it's a false positive, add a [suppression](#suppressing-false-positives) and 
 | `-BaselinePath` | Path to a specific baseline JSON |
 | `-CreateBaseline` | Snapshot current system state (prints the baseline's SHA-256); refused when the scan found CRITICAL findings |
 | `-Force` | With `-CreateBaseline`: create the baseline anyway (its verdict is recorded and shown on later comparisons) |
-| `-BaselineHash` | SHA-256 printed by `-CreateBaseline`; the baseline is ignored with a WARNING if it no longer matches |
+| `-BaselineHash` | SHA-256 printed by `-CreateBaseline`; the baseline is ignored with a WARNING if it no longer matches, and a missing baseline gives a WARNING and an INCOMPLETE verdict |
 | `-CompareTo` | A previous `-ExportJson` file. Findings are matched by rule ID and key: new ones get a NEW badge in the report, and the console, report and CI summary (`changes`) show new, unchanged and resolved counts. The JSON export marks each finding's `Change` and lists the `Resolved` findings. An unreadable file makes the scan INCOMPLETE. Compare runs made with the same `-Redact`/`-CIMode` setting, since keys are compared as written |
 | `-ExportJson` | Emit findings as JSON alongside HTML (each finding has a stable `RuleId` and `Key`) |
 | `-ExportSarif` | Also write a SARIF 2.1.0 log for SARIF viewers and CI tools (rule IDs, severity levels, fingerprints) |
