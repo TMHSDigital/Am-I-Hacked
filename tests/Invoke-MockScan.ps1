@@ -23,8 +23,26 @@ $script:CleanupActions = [System.Collections.ArrayList]::new()
 $repoRoot = Split-Path $PSScriptRoot -Parent
 
 function Write-TestHeader { param([string]$Name)
+    Reset-TestFunction
     Write-Host "`n  ── TEST: $Name " -ForegroundColor Cyan -NoNewline
     Write-Host "─" * (50 - $Name.Length) -ForegroundColor DarkCyan
+}
+
+function Reset-TestFunction {
+    <#
+        Mocks are functions defined in this file. Each section starts with them removed and with the real lib\ and
+        modules\ functions in place, so a mock (or a function a section removed) never carries over into the next one.
+        Module-qualified cmdlets: a section may have mocked Get-ChildItem or Get-Item.
+    #>
+    if (-not $script:RealFunctions) { return }
+    foreach ($fn in @(Microsoft.PowerShell.Management\Get-ChildItem Function: | Where-Object { $_.ScriptBlock.File -eq $script:HarnessPath -and $_.Name -notin $script:HarnessFunctions })) {
+        Microsoft.PowerShell.Management\Remove-Item -LiteralPath "Function:\$($fn.Name)"
+    }
+    foreach ($name in @($script:RealFunctions.Keys)) {
+        if (-not (Microsoft.PowerShell.Management\Get-Item -LiteralPath "Function:\$name" -ErrorAction SilentlyContinue)) {
+            Microsoft.PowerShell.Management\Set-Item -Path "Function:script:$name" -Value $script:RealFunctions[$name]
+        }
+    }
 }
 
 function Assert-FindingExists {
@@ -88,6 +106,18 @@ try {
     . "$repoRoot\lib\ReportGenerator.ps1"
     # Helpers used by only one module live in that module file: load every module for the unit tests
     foreach ($moduleFile in Get-ChildItem "$repoRoot\modules" -Filter "Check-*.ps1") { . $moduleFile.FullName }
+    $script:HarnessPath = $PSCommandPath
+    $script:HarnessFunctions = @(Get-ChildItem Function: | Where-Object { $_.ScriptBlock.File -eq $script:HarnessPath } | ForEach-Object Name)
+    $script:RealFunctions = @{}
+    foreach ($fn in @(Get-ChildItem Function: | Where-Object { "$($_.ScriptBlock.File)" -like "$repoRoot\lib\*" -or "$($_.ScriptBlock.File)" -like "$repoRoot\modules\*" })) {
+        $script:RealFunctions[$fn.Name] = $fn.ScriptBlock
+    }
+    # Every scan below uses this config, never config\config.json: a developer's API keys, suppressions and
+    # trust lists would change what the scans find
+    $testConfigPath = Join-Path $testTempDir "test-config.json"
+    $testConfig = Get-Content "$repoRoot\config\config.example.json" -Raw | ConvertFrom-Json
+    $testConfig.Suppressions = @()
+    $testConfig | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $testConfigPath -Encoding UTF8
     # TEMP can be an 8.3 path (GitHub runners use C:\Users\RUNNER~1); findings report long paths, so tests use the long form
     $testTempDir = (Get-LongPath $testTempDir).TrimEnd('\')
 
@@ -370,6 +400,29 @@ try {
     Set-Content -LiteralPath $conflictModule -Value "function Write-Status { }`nfunction Test-AihUniqueHelperName { }`nfunction Invoke-ConflictChecks { }" -Encoding UTF8
     $conflicts = @(Get-ModuleFunctionConflict -Path $conflictModule)
     Assert-True ($conflicts.Count -eq 1 -and $conflicts[0] -eq "Write-Status") "A module that redefines a loaded function is detected before it is loaded" ($conflicts -join ", ")
+
+    Write-TestHeader "Harness Isolation"
+    # Scans started by this harness must not read the developer's config\config.json
+    $harnessAst = [System.Management.Automation.Language.Parser]::ParseFile($PSCommandPath, [ref]$null, [ref]$null)
+    # A scan is "& <path>\AmIHacked.ps1 ..." or "<powershell> -File <path>\AmIHacked.ps1 ..."
+    $scanCalls = @($harnessAst.FindAll({ param($n)
+        if ($n -isnot [System.Management.Automation.Language.CommandAst]) { return $false }
+        $els = @($n.CommandElements)
+        if ($n.InvocationOperator -eq "Ampersand" -and $els[0].Extent.Text -match 'AmIHacked\.ps1["'']$') { return $true }
+        for ($i = 0; $i -lt $els.Count - 1; $i++) {
+            if ($els[$i] -is [System.Management.Automation.Language.CommandParameterAst] -and $els[$i].ParameterName -eq "File" -and $els[$i + 1].Extent.Text -match 'AmIHacked\.ps1["'']$') { return $true }
+        }
+        return $false
+    }, $true))
+    $noConfig = @($scanCalls | Where-Object { @($_.CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] -and $_.ParameterName -eq "ConfigPath" }).Count -eq 0 } | ForEach-Object { "line $($_.Extent.StartLineNumber)" })
+    $noConfig += @(Select-String -LiteralPath $PSCommandPath -Pattern 'AddScript\(.*AmIHacked\.ps1' | Where-Object { $_.Line -notmatch '-ConfigPath' } | ForEach-Object { "line $($_.LineNumber)" })
+    Assert-True ($scanCalls.Count -ge 20 -and $noConfig.Count -eq 0) "Every scan the harness starts passes -ConfigPath" "$($scanCalls.Count) scans; without -ConfigPath: $($noConfig -join ', ')"
+    $cfgUsed = Get-Content -LiteralPath $testConfigPath -Raw | ConvertFrom-Json
+    Assert-True (@($cfgUsed.Suppressions).Count -eq 0 -and -not $cfgUsed.VirusTotalAPIKey -and -not $cfgUsed.AbuseIPDBKey) "The harness config has no suppressions and no API keys"
+    function Get-Date { "leaked mock" }
+    function Write-Status { "leaked mock" }
+    Reset-TestFunction
+    Assert-True ((Get-Command Get-Date).CommandType -eq "Cmdlet" -and (Get-Command Write-Status).ScriptBlock.File -like "*\lib\Helpers.ps1") "A mock of a cmdlet or a helper does not outlive its section"
 
     Write-TestHeader "Remediation Command Quoting"
     $quoteCases = @("plain.lnk", "it's.lnk", ("typo" + [char]0x2019 + "s.lnk"), ("a" + [char]0x2018 + "b" + [char]0x201B + ".lnk"), "dollar `$(x).lnk")
@@ -742,7 +795,7 @@ try {
     Assert-True ($sel.Unknown -contains "Netwrok" -and $sel.Skip -contains "Baseline" -and $sel.Skip -notcontains "Network") "Unknown -SkipModules names are reported"
     $sel = Resolve-ModuleSelection -Available $avail -SkipModules @("Network, Accounts")
     Assert-True ($sel.Skip -contains "Network" -and $sel.Skip -contains "Accounts" -and $sel.Unknown.Count -eq 0) "A comma-separated single string (powershell.exe -File) is split into names"
-    $listOut = & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -ListModules 2>&1 | Out-String
+    $listOut = & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File "$repoRoot\AmIHacked.ps1" -ConfigPath $testConfigPath -AllowWritableToolFolder -ListModules 2>&1 | Out-String
     Assert-True ($listOut -match "(?m)^Network\s+Network Indicators" -and $listOut -notmatch "AM I HACKED") "-ListModules prints module names and descriptions without scanning"
 
     Write-TestHeader "Hosts File Security Entries"
@@ -1148,6 +1201,8 @@ try {
 
     Write-TestHeader "Accounts Without PasswordLastSet"
     . "$repoRoot\modules\Check-Accounts.ps1"
+    # Dot-sourced at the start of each Accounts section: no real users, group members or events
+    $quietAccounts = { function Get-LocalUser { }; function Get-WinEvent { }; function Get-LocalGroupMember { } }
     function Get-LocalUser {
         [PSCustomObject]@{ Name = "aaa-test"; Enabled = $true; Description = ""; PasswordLastSet = $null; PasswordRequired = $false; PasswordExpires = $null; LastLogon = $null; UserMayChangePassword = $true }
         [PSCustomObject]@{ Name = "zzz-hidden$"; Enabled = $true; Description = ""; PasswordLastSet = (Get-Date).AddDays(-30); PasswordRequired = $true; PasswordExpires = (Get-Date).AddDays(30); LastLogon = $null; UserMayChangePassword = $true }
@@ -1169,6 +1224,7 @@ try {
     Assert-True ((Test-LsaProtectionEnabled 1) -and (Test-LsaProtectionEnabled 2) -and -not (Test-LsaProtectionEnabled 0) -and -not (Test-LsaProtectionEnabled $null)) "RunAsPPL 1 and 2 count as enabled; 0 and missing do not"
 
     Write-TestHeader "RDP Logon Query"
+    . $quietAccounts
     # Mock Get-WinEvent: return RDP events only when the query itself filters LogonType 10.
     function Get-WinEvent {
         param([string]$LogName, [string]$FilterXPath, [hashtable]$FilterHashtable, [int]$MaxEvents)
@@ -1184,6 +1240,7 @@ try {
     Assert-True (@($script:Findings | Where-Object { $_.Title -eq "RDP Logins Detected: 3 sessions" }).Count -eq 1) "RDP logons are filtered by LogonType in the event log query"
 
     Write-TestHeader "Admin Group By SID"
+    . $quietAccounts
     $mySid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     function Get-LocalGroupMember {
         [PSCustomObject]@{ Name = "MicrosoftAccount\someone@outlook.com"; SID = $mySid; ObjectClass = "User"; PrincipalSource = "MicrosoftAccount" }
@@ -1196,6 +1253,7 @@ try {
     Assert-True ($unexpectedAdmins.Count -eq 1 -and $unexpectedAdmins[0].Title -eq "Unexpected Admin: PC\intruder") "Admin check matches the current user and built-in Administrator by SID" (($unexpectedAdmins | ForEach-Object { $_.Title }) -join "; ")
 
     Write-TestHeader "Failed Logon Grouping"
+    . $quietAccounts
     function Get-WinEvent {
         param([string]$LogName, [string]$FilterXPath, [hashtable]$FilterHashtable, [int]$MaxEvents)
         if ($FilterXPath -notmatch 'EventID=4625\]') { return }
@@ -1211,6 +1269,7 @@ try {
                  @($script:Findings | Where-Object { $_.Title -eq "Failed Logins (24h): 12 attempts" }).Count -eq 1) "Failed logons without a source IP are not reported as brute force"
 
     Write-TestHeader "Built-In Accounts By RID"
+    . $quietAccounts
     function Get-LocalUser {
         [PSCustomObject]@{ Name = "helpdesk"; Enabled = $true; Description = "Default support account"; PasswordLastSet = (Get-Date).AddHours(-2); PasswordRequired = $false; PasswordExpires = $null; SID = [PSCustomObject]@{ Value = "S-1-5-21-1-2-3-1105" } }
         [PSCustomObject]@{ Name = "Administrateur"; Enabled = $true; Description = "Compte d'utilisateur d'administration"; PasswordLastSet = (Get-Date).AddHours(-2); PasswordRequired = $true; PasswordExpires = $null; SID = [PSCustomObject]@{ Value = "S-1-5-21-1-2-3-500" } }
@@ -1221,6 +1280,7 @@ try {
     Assert-True ($ridKeys -contains "AIH-ACCT-NEW-ACCOUNT=helpdesk" -and $ridKeys -contains "AIH-ACCT-NO-PASSWORD-REQUIRED=helpdesk" -and -not ($ridKeys -match "=Administrateur$")) "Account checks recognise built-in accounts by RID in any language, not by name or description" ($ridKeys -join ", ")
 
     Write-TestHeader "Brute Force Thresholds"
+    . $quietAccounts
     $bfCases = @(@{ N = 9; Sev = $null }, @{ N = 10; Sev = "WARNING" }, @{ N = 49; Sev = "WARNING" }, @{ N = 50; Sev = "CRITICAL" })
     $bfWrong = foreach ($bfCase in $bfCases) {
         $script:BfCount = $bfCase.N
@@ -1242,6 +1302,7 @@ try {
     Assert-True (@($bfWrong).Count -eq 0) "Brute force: 9 failures from one IP is nothing, 10-49 WARNING, 50+ CRITICAL" (@($bfWrong) -join "; ")
 
     Write-TestHeader "Credential Dump Artifacts"
+    . $quietAccounts
     function Get-WinEvent { }
     $artLocal = Join-Path $testTempDir "artifact local"
     $artTemp = Join-Path $artLocal "Temp"
@@ -1262,11 +1323,11 @@ try {
     Assert-True (($artCounts -join ",") -eq "AIH-ACCT-MEMORY-DUMP=1,AIH-ACCT-HIVE-COPY=1,AIH-ACCT-NTDS-COPY=1") "A large .dmp, a SAM copy and an ntds.dit in TEMP are each reported once; a small .dmp is not" ($artCounts -join ",")
 
     Write-TestHeader "Security Log Access Denied"
+    . $quietAccounts
     function Get-WinEvent { throw [System.UnauthorizedAccessException]::new("Attempted to perform an unauthorized operation.") }
     $script:Findings = [System.Collections.ArrayList]::new()
     Invoke-AccountsChecks *> $null
     Assert-True (@($script:Findings | Where-Object { $_.Title -eq "Event Log Access Denied" }).Count -eq 1) "Unreadable Security log is reported instead of silently skipped"
-    Remove-Item Function:\Get-LocalUser, Function:\Get-WinEvent, Function:\Get-LocalGroupMember
 
     Write-TestHeader "Baseline Tasks and Exclusions"
     $mockBaseline = Join-Path $testTempDir "mock_baseline.json"
@@ -1339,6 +1400,8 @@ try {
     function Get-BaselineRootCertificate { $script:MockState.Certs }
     function Get-BaselineIfeoDebugger { $script:MockState.Ifeo }
     function Get-BaselineWmiSubscription { $script:MockState.Wmi }
+    function Get-ScheduledTask { [CmdletBinding()] param() }
+    function Get-MpPreference { [CmdletBinding()] param() [PSCustomObject]@{ ExclusionPath = @(); ExclusionProcess = @(); ExclusionExtension = @() } }
     function Get-NetTCPConnection { [CmdletBinding()] param([string]$State) foreach ($p in $script:MockState.Ports) { [PSCustomObject]@{ LocalPort = $p; LocalAddress = "0.0.0.0"; OwningProcess = 4 } } }
     function Get-CimInstance { [CmdletBinding()] param([Parameter(Position = 0)][string]$ClassName) if ($ClassName -eq "Win32_Service") { foreach ($n in $script:MockState.Services) { [PSCustomObject]@{ Name = $n; DisplayName = $n; PathName = "C:\svc\$n.exe"; StartName = "LocalSystem"; StartMode = "Auto" } } } }
     function Get-LocalUser { [CmdletBinding()] param() foreach ($n in $script:MockState.Users) { [PSCustomObject]@{ Name = $n; Enabled = $true; SID = "S-1-5-21-1-2-3-1001" } } }
@@ -1378,9 +1441,6 @@ try {
                ((& $byRule "AIH-BASE-NEW-IFEO-DEBUGGER").Key -join ",") -eq "sethc.exe=C:\Windows\System32\cmd.exe" -and
                ((& $byRule "AIH-BASE-NEW-WMI-SUBSCRIPTION").Key -join ",") -eq "Evil Filter -> Evil Consumer"
     Assert-True $extraOk "New Administrators members, Startup items, root certificates, IFEO debuggers and WMI subscriptions are each reported once" (($script:Findings | Where-Object { $_.RuleId -like "AIH-BASE-NEW-*" } | ForEach-Object { "$($_.RuleId)=$($_.Key)" }) -join ", ")
-    Remove-Item Function:\Get-NetTCPConnection, Function:\Get-CimInstance, Function:\Get-LocalUser, Function:\Get-ItemProperty
-    Remove-Item Function:\Get-ScheduledTask, Function:\Get-MpPreference
-    . "$repoRoot\lib\Helpers.ps1"
 
     Write-TestHeader "Baseline Changes To Known Items"
     $script:KState = @{ SvcPath = "C:\svc\good.exe"; Run = "C:\app\app.exe"; Enabled = $false; Extra = $false }
@@ -1491,7 +1551,7 @@ try {
     New-Item -ItemType Directory -Path $outputDir -Force | Out-Null
 
     try {
-        & "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $outputDir -ExportJson -ExportSarif -Offline -CreateBaseline -Force -CIMode -SkipModules @() *>&1 | Out-Null
+        & "$repoRoot\AmIHacked.ps1" -ConfigPath $testConfigPath -AllowWritableToolFolder -OutputPath $outputDir -ExportJson -ExportSarif -Offline -CreateBaseline -Force -CIMode -SkipModules @() *>&1 | Out-Null
     } catch {
         Write-Host "  [ERROR] Scan failed: $_" -ForegroundColor Red
     }
@@ -1543,46 +1603,22 @@ try {
         # Severity field is always one of the three valid values
         Write-TestHeader "Severity Field Validity"
         $invalidSeverity = $findings | Where-Object { $_.Severity -notin @("CRITICAL","WARNING","INFO") }
-        if ($invalidSeverity.Count -eq 0) {
-            Write-Host "  [PASS] All $($findings.Count) findings have valid Severity" -ForegroundColor Green
-            $script:TestsPassed++
-        } else {
-            Write-Host "  [FAIL] $($invalidSeverity.Count) findings have invalid Severity: $(($invalidSeverity | Select-Object -ExpandProperty Severity) -join ', ')" -ForegroundColor Red
-            $script:TestsFailed++
-        }
+        Assert-True ($invalidSeverity.Count -eq 0) "All $($findings.Count) findings have valid Severity" "$($invalidSeverity.Count) findings have invalid Severity: $(($invalidSeverity | Select-Object -ExpandProperty Severity) -join ', ')"
 
         # Every actionable (CRITICAL/WARNING) finding has Remediation text; INFO findings are informational
         Write-TestHeader "Remediation Field Coverage"
         $actionable = @($findings | Where-Object { $_.Severity -in @("CRITICAL", "WARNING") })
         $noRemediation = @($actionable | Where-Object { -not $_.Remediation })
-        if ($noRemediation.Count -eq 0) {
-            Write-Host "  [PASS] All $($actionable.Count) CRITICAL/WARNING findings have Remediation text" -ForegroundColor Green
-            $script:TestsPassed++
-        } else {
-            Write-Host "  [FAIL] $($noRemediation.Count) findings missing Remediation: $(($noRemediation | Select-Object -First 3 -ExpandProperty Title) -join '; ')" -ForegroundColor Red
-            $script:TestsFailed++
-        }
+        Assert-True ($noRemediation.Count -eq 0) "All $($actionable.Count) CRITICAL/WARNING findings have Remediation text" "$($noRemediation.Count) findings missing Remediation: $(($noRemediation | Select-Object -First 3 -ExpandProperty Title) -join '; ')"
 
         # Every actionable (CRITICAL/WARNING) finding has at least one MITRE tag
         Write-TestHeader "MITRE Tag Coverage"
         $noMitre = @($actionable | Where-Object { -not $_.MITRE -or @($_.MITRE).Count -eq 0 })
-        if ($noMitre.Count -eq 0) {
-            Write-Host "  [PASS] All $($actionable.Count) CRITICAL/WARNING findings have MITRE ATT&CK tags" -ForegroundColor Green
-            $script:TestsPassed++
-        } else {
-            Write-Host "  [FAIL] $($noMitre.Count) findings missing MITRE tags: $(($noMitre | Select-Object -First 3 -ExpandProperty Title) -join '; ')" -ForegroundColor Red
-            $script:TestsFailed++
-        }
+        Assert-True ($noMitre.Count -eq 0) "All $($actionable.Count) CRITICAL/WARNING findings have MITRE ATT&CK tags" "$($noMitre.Count) findings missing MITRE tags: $(($noMitre | Select-Object -First 3 -ExpandProperty Title) -join '; ')"
 
         # Check that JSON structure is valid
         Write-TestHeader "JSON Structure Validation"
-        if ($results.Version -and $results.SystemInfo -and $results.Findings -and $results.Duration) {
-            Write-Host "  [PASS] JSON structure contains all required fields" -ForegroundColor Green
-            $script:TestsPassed++
-        } else {
-            Write-Host "  [FAIL] JSON structure missing required fields" -ForegroundColor Red
-            $script:TestsFailed++
-        }
+        Assert-True ($results.Version -and $results.SystemInfo -and $results.Findings -and $results.Duration) "JSON structure contains all required fields" "JSON structure missing required fields"
 
         $noRule = @($results.Findings | Where-Object { $_.RuleId -notmatch '^AIH-' })
         Assert-True (@($results.Findings).Count -gt 0 -and $noRule.Count -eq 0) "Every finding in the JSON export has an AIH- rule ID" "$($noRule.Count) without: $(@($noRule | Select-Object -First 3 | ForEach-Object Title) -join ', ')"
@@ -1598,13 +1634,7 @@ try {
             $baseline = Get-Content $baselineFile -Raw | ConvertFrom-Json
             $baselineExcl = @($baseline.DefenderExclusions.Paths) + @($baseline.DefenderExclusions.Processes) + @($baseline.DefenderExclusions.Extensions)
             Assert-True (@($baselineExcl | Where-Object { "$_" -match '^N/A:' }).Count -eq 0) "Baseline does not store the Defender 'N/A:' placeholder"
-            if ($baseline.Timestamp -and $baseline.Services -and $baseline.ListeningPorts) {
-                Write-Host "  [PASS] Baseline exported with valid structure" -ForegroundColor Green
-                $script:TestsPassed++
-            } else {
-                Write-Host "  [FAIL] Baseline missing expected fields" -ForegroundColor Red
-                $script:TestsFailed++
-            }
+            Assert-True ($baseline.Timestamp -and $baseline.Services -and $baseline.ListeningPorts) "Baseline exported with valid structure" "Baseline missing expected fields"
         } else {
             Write-Host "  [FAIL] No baseline file found" -ForegroundColor Red
             $script:TestsFailed++
@@ -1620,27 +1650,15 @@ try {
             $hasTerminalMode = $htmlContent -match "terminal-mode"
             $hasCopyCmd = $htmlContent -match "copyCmd"
             $hasMitreBadge = $htmlContent -match "mitre-badge"
-            if ($hasTitle -and $hasVerdict -and $hasTerminalMode -and $hasCopyCmd -and $hasMitreBadge) {
-                Write-Host "  [PASS] HTML report has title, verdict, Terminal Mode toggle, copy-cmd, and MITRE badges" -ForegroundColor Green
-                $script:TestsPassed++
-            } else {
-                Write-Host "  [FAIL] HTML report missing expected elements" -ForegroundColor Red
-                $script:TestsFailed++
-            }
+            Assert-True ($hasTitle -and $hasVerdict -and $hasTerminalMode -and $hasCopyCmd -and $hasMitreBadge) "HTML report has title, verdict, Terminal Mode toggle, copy-cmd, and MITRE badges" "HTML report missing expected elements"
 
             # Report counts must match the JSON findings
             Write-TestHeader "HTML Report Counts"
             $jsonCrit = @($findings | Where-Object { $_.Severity -eq "CRITICAL" }).Count
             $jsonWarn = @($findings | Where-Object { $_.Severity -eq "WARNING" }).Count
             $expectedVerdict = (Get-ScanVerdict -Critical $jsonCrit -Warning $jsonWarn -CheckErrorCount @($results.CheckErrors | Where-Object { $_ }).Count).Verdict
-            if ($htmlContent -match 'data-verdict="(\w+)" data-critical="(\d+)" data-warning="(\d+)"' -and
-                $Matches[1] -eq $expectedVerdict -and [int]$Matches[2] -eq $jsonCrit -and [int]$Matches[3] -eq $jsonWarn) {
-                Write-Host "  [PASS] HTML verdict $expectedVerdict and counts match JSON ($jsonCrit critical, $jsonWarn warning)" -ForegroundColor Green
-                $script:TestsPassed++
-            } else {
-                Write-Host "  [FAIL] HTML verdict/counts do not match JSON (expected $expectedVerdict, $jsonCrit critical, $jsonWarn warning)" -ForegroundColor Red
-                $script:TestsFailed++
-            }
+            Assert-True ($htmlContent -match 'data-verdict="(\w+)" data-critical="(\d+)" data-warning="(\d+)"' -and
+                $Matches[1] -eq $expectedVerdict -and [int]$Matches[2] -eq $jsonCrit -and [int]$Matches[3] -eq $jsonWarn) "HTML verdict $expectedVerdict and counts match JSON ($jsonCrit critical, $jsonWarn warning)" "HTML verdict/counts do not match JSON (expected $expectedVerdict, $jsonCrit critical, $jsonWarn warning)"
         } else {
             Write-Host "  [FAIL] No HTML report generated" -ForegroundColor Red
             $script:TestsFailed++
@@ -1651,16 +1669,10 @@ try {
         $secondOutputDir = Join-Path $testTempDir "reports2"
         New-Item -ItemType Directory -Path $secondOutputDir -Force | Out-Null
         try {
-            & "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $secondOutputDir -Offline -CIMode -SkipModules @() *>&1 | Out-Null
+            & "$repoRoot\AmIHacked.ps1" -ConfigPath $testConfigPath -AllowWritableToolFolder -OutputPath $secondOutputDir -Offline -CIMode -SkipModules @() *>&1 | Out-Null
         } catch {}
         $autoBaseline = Join-Path $secondOutputDir "baseline_latest.json"
-        if (-not (Test-Path $autoBaseline)) {
-            Write-Host "  [PASS] Baseline NOT auto-exported without -CreateBaseline" -ForegroundColor Green
-            $script:TestsPassed++
-        } else {
-            Write-Host "  [FAIL] Baseline was auto-exported without -CreateBaseline" -ForegroundColor Red
-            $script:TestsFailed++
-        }
+        Assert-True (-not (Test-Path $autoBaseline)) "Baseline NOT auto-exported without -CreateBaseline" "Baseline was auto-exported without -CreateBaseline"
 
         # Validate -CIMode output
         Write-TestHeader "CIMode JSON Summary"
@@ -1671,7 +1683,7 @@ try {
         $global:LASTEXITCODE = -1   # so a scan that never sets an exit code cannot pass on a stale one
         try {
             # *>&1 captures Write-Host (information stream) as well as errors
-            $ciOutput = & "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $ciOutputDir -Offline -CIMode -ExportJson *>&1
+            $ciOutput = & "$repoRoot\AmIHacked.ps1" -ConfigPath $testConfigPath -AllowWritableToolFolder -OutputPath $ciOutputDir -Offline -CIMode -ExportJson *>&1
             $ciExit = $LASTEXITCODE
         } catch {
             $ciExit = $LASTEXITCODE
@@ -1696,7 +1708,7 @@ try {
         Assert-True ($leaks.Count -eq 0) "CIMode output contains no username, computer name or domain" "$($leaks.Count) lines, e.g. $(($leaks | Select-Object -First 2) -join ' | ' -replace [regex]::Escape($env:USERNAME), '<user>')"
         $verboseDir = Join-Path $testTempDir "reports_verbose"
         New-Item -ItemType Directory -Path $verboseDir -Force | Out-Null
-        $verboseOut = & "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $verboseDir -Offline -CIMode -VerboseOutput -Modules FileSystem -SkipModules Baseline *>&1
+        $verboseOut = & "$repoRoot\AmIHacked.ps1" -ConfigPath $testConfigPath -AllowWritableToolFolder -OutputPath $verboseDir -Offline -CIMode -VerboseOutput -Modules FileSystem -SkipModules Baseline *>&1
         $verboseLines = @($verboseOut | Where-Object { $_ -is [System.Management.Automation.VerboseRecord] } | ForEach-Object { "$($_.Message)" })
         $verboseLeaks = @($verboseLines | Where-Object { $line = $_; @($identityValues | Where-Object { $line -match ('(?<![A-Za-z0-9_])' + [regex]::Escape($_) + '(?![A-Za-z0-9_-])') }).Count -gt 0 })
         Assert-True ($verboseLeaks.Count -eq 0) "Verbose output contains no username, computer name or domain under -CIMode" "$($verboseLeaks.Count) of $($verboseLines.Count) verbose lines"
@@ -1704,15 +1716,9 @@ try {
             $jsonLine = ($ciOutputStr -split "---AMIHACKED-SUMMARY-JSON---")[-1].Trim()
             try {
                 $ciSummary = $jsonLine | ConvertFrom-Json
-                if ($ciSummary.verdict -and $null -ne $ciSummary.critical -and $null -ne $ciSummary.warning -and
+                Assert-True ($ciSummary.verdict -and $null -ne $ciSummary.critical -and $null -ne $ciSummary.warning -and
                     $null -ne $ciSummary.info -and $null -ne $ciSummary.suppressed -and
-                    $null -ne $ciSummary.total -and $ciSummary.reportPath) {
-                    Write-Host "  [PASS] CIMode JSON summary contains all required fields" -ForegroundColor Green
-                    $script:TestsPassed++
-                } else {
-                    Write-Host "  [FAIL] CIMode JSON summary missing fields" -ForegroundColor Red
-                    $script:TestsFailed++
-                }
+                    $null -ne $ciSummary.total -and $ciSummary.reportPath) "CIMode JSON summary contains all required fields" "CIMode JSON summary missing fields"
             } catch {
                 Write-Host "  [FAIL] CIMode JSON summary failed to parse: $_" -ForegroundColor Red
                 $script:TestsFailed++
@@ -1734,7 +1740,7 @@ try {
             CimCmdlets\Get-CimInstance -Namespace $Namespace -ClassName $ClassName
         }
         try {
-            $failOut = & "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $failDir -Offline -CIMode -Modules Processes -SkipModules Baseline *>&1
+            $failOut = & "$repoRoot\AmIHacked.ps1" -ConfigPath $testConfigPath -AllowWritableToolFolder -OutputPath $failDir -Offline -CIMode -Modules Processes -SkipModules Baseline *>&1
             $failExit = $LASTEXITCODE
         } finally {
             Remove-Item Function:\Get-CimInstance
@@ -1760,9 +1766,9 @@ try {
         $dnsDir = Join-Path $testTempDir "reports_dns"
         New-Item -ItemType Directory -Path $dnsDir -Force | Out-Null
         try {
-            & "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $dnsDir -Offline -CIMode -Modules Network -SkipModules Baseline *>&1 | Out-Null
+            & "$repoRoot\AmIHacked.ps1" -ConfigPath $testConfigPath -AllowWritableToolFolder -OutputPath $dnsDir -Offline -CIMode -Modules Network -SkipModules Baseline *>&1 | Out-Null
             $offlineCalls = $dnsProbe.Calls
-            & "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $dnsDir -CIMode -Modules Network -SkipModules Baseline *>&1 | Out-Null
+            & "$repoRoot\AmIHacked.ps1" -ConfigPath $testConfigPath -AllowWritableToolFolder -OutputPath $dnsDir -CIMode -Modules Network -SkipModules Baseline *>&1 | Out-Null
         } finally {
             Remove-Item Function:\Get-NetTCPConnection, Function:\Resolve-DnsName
         }
@@ -1818,7 +1824,7 @@ try {
             foreach ($fwd in @("203.0.113.200", "198.51.100.66")) {
                 $ptrProbe.Fwd = $fwd
                 Get-ChildItem $ptrDir -Filter "*.json" | Remove-Item -Force
-                & "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $ptrDir -CIMode -ExportJson -Modules Network -SkipModules Baseline *>&1 | Out-Null
+                & "$repoRoot\AmIHacked.ps1" -ConfigPath $testConfigPath -AllowWritableToolFolder -OutputPath $ptrDir -CIMode -ExportJson -Modules Network -SkipModules Baseline *>&1 | Out-Null
                 $pj = Get-ChildItem $ptrDir -Filter "AmIHacked_*.json" | Select-Object -First 1
                 $ptrSev[$fwd] = if ($pj) { @((Get-Content $pj.FullName -Raw | ConvertFrom-Json).Findings | Where-Object { $_.RuleId -eq "AIH-NET-HIGH-CONNECTION-COUNT" } | ForEach-Object Severity) -join "," } else { "" }
             }
@@ -1832,7 +1838,7 @@ try {
         New-Item -ItemType Directory -Path $isoDir -Force | Out-Null
         function Get-DnsClientServerAddress { throw "mock DNS failure" }
         try {
-            $isoOut = & "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $isoDir -Offline -CIMode -Modules Network -SkipModules Baseline *>&1
+            $isoOut = & "$repoRoot\AmIHacked.ps1" -ConfigPath $testConfigPath -AllowWritableToolFolder -OutputPath $isoDir -Offline -CIMode -Modules Network -SkipModules Baseline *>&1
         } finally {
             Remove-Item Function:\Get-DnsClientServerAddress
         }
@@ -1845,8 +1851,8 @@ try {
         Write-TestHeader "Baseline In Custom OutputPath"
         $bdir = Join-Path $testTempDir "reports_custom_baseline"
         New-Item -ItemType Directory -Path $bdir -Force | Out-Null
-        & "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $bdir -Offline -CIMode -CreateBaseline -SkipModules Processes,Network,Accounts,FileSystem,DefenseEvasion,Baseline *>&1 | Out-Null
-        & "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $bdir -Offline -CIMode -ExportJson -SkipModules Processes,Network,Accounts,FileSystem,DefenseEvasion *>&1 | Out-Null
+        & "$repoRoot\AmIHacked.ps1" -ConfigPath $testConfigPath -AllowWritableToolFolder -OutputPath $bdir -Offline -CIMode -CreateBaseline -SkipModules Processes,Network,Accounts,FileSystem,DefenseEvasion,Baseline *>&1 | Out-Null
+        & "$repoRoot\AmIHacked.ps1" -ConfigPath $testConfigPath -AllowWritableToolFolder -OutputPath $bdir -Offline -CIMode -ExportJson -SkipModules Processes,Network,Accounts,FileSystem,DefenseEvasion *>&1 | Out-Null
         $bJson = Get-ChildItem $bdir -Filter "AmIHacked_*.json" | Select-Object -First 1
         $bFindings = if ($bJson) { @((Get-Content $bJson.FullName -Raw | ConvertFrom-Json).Findings) } else { @() }
         Assert-True ((Test-Path (Join-Path $bdir "baseline_latest.json")) -and $bJson -and @($bFindings | Where-Object { $_.RuleId -eq "AIH-GEN-NO-BASELINE" }).Count -eq 0) "A baseline created with -OutputPath is auto-compared by later scans with the same -OutputPath"
@@ -1855,7 +1861,7 @@ try {
         $pinHash = (Get-FileHash -LiteralPath (Join-Path $bdir "baseline_latest.json") -Algorithm SHA256).Hash
         $pinDir = Join-Path $testTempDir "reports_pinned_deleted"
         New-Item -ItemType Directory -Path $pinDir -Force | Out-Null
-        $pinOut = & "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $pinDir -Offline -CIMode -ExportJson -BaselineHash $pinHash -SkipModules Processes,Network,Accounts,FileSystem,DefenseEvasion *>&1
+        $pinOut = & "$repoRoot\AmIHacked.ps1" -ConfigPath $testConfigPath -AllowWritableToolFolder -OutputPath $pinDir -Offline -CIMode -ExportJson -BaselineHash $pinHash -SkipModules Processes,Network,Accounts,FileSystem,DefenseEvasion *>&1
         $pinExit = $LASTEXITCODE
         $pinSummary = $null
         try { $pinSummary = (($pinOut -join "`n") -split "---AMIHACKED-SUMMARY-JSON---")[-1].Trim() | ConvertFrom-Json } catch {}
@@ -1865,7 +1871,7 @@ try {
         Assert-True ($pinExit -eq 3 -and $pinSummary.verdict -eq "INCOMPLETE" -and @($pinSummary.checkErrors) -contains "Baseline/Pinned baseline" -and $pinWarn.Count -eq 1 -and @($pinFindings | Where-Object { $_.RuleId -eq "AIH-GEN-NO-BASELINE" }).Count -eq 0) "A -BaselineHash scan whose baseline is missing raises a WARNING and ends INCOMPLETE" "exit=$pinExit verdict=$($pinSummary.verdict) errors=$(@($pinSummary.checkErrors) -join ',') warn=$($pinWarn.Count)"
         $noPinDir = Join-Path $testTempDir "reports_no_pin"
         New-Item -ItemType Directory -Path $noPinDir -Force | Out-Null
-        $noPinOut = & "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $noPinDir -Offline -CIMode -ExportJson -SkipModules Processes,Network,Accounts,FileSystem,DefenseEvasion *>&1
+        $noPinOut = & "$repoRoot\AmIHacked.ps1" -ConfigPath $testConfigPath -AllowWritableToolFolder -OutputPath $noPinDir -Offline -CIMode -ExportJson -SkipModules Processes,Network,Accounts,FileSystem,DefenseEvasion *>&1
         $noPinSummary = $null
         try { $noPinSummary = (($noPinOut -join "`n") -split "---AMIHACKED-SUMMARY-JSON---")[-1].Trim() | ConvertFrom-Json } catch {}
         $noPinJson = Get-ChildItem $noPinDir -Filter "AmIHacked_*.json" | Select-Object -First 1
@@ -1877,7 +1883,7 @@ try {
             Write-TestHeader "32-bit Host Relaunch (end to end)"
             $wowDir = Join-Path $testTempDir "reports_wow64"
             New-Item -ItemType Directory -Path $wowDir -Force | Out-Null
-            $wowOut = & $wow64Ps -NoProfile -ExecutionPolicy Bypass -File "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $wowDir -Offline -CIMode `
+            $wowOut = & $wow64Ps -NoProfile -ExecutionPolicy Bypass -File "$repoRoot\AmIHacked.ps1" -ConfigPath $testConfigPath -AllowWritableToolFolder -OutputPath $wowDir -Offline -CIMode `
                 -SkipModules "Processes,Network,Accounts,FileSystem,DefenseEvasion,Baseline" 2>&1 | Out-String
             Assert-True ($wowOut -match "relaunching under 64-bit PowerShell" -and $wowOut -match "---AMIHACKED-SUMMARY-JSON---") "A scan started from 32-bit PowerShell relaunches under 64-bit and completes"
         }
@@ -1887,7 +1893,7 @@ try {
         New-Item -ItemType Directory -Path $roDir -Force | Out-Null
         # A directory where the JSON export file should go makes that write fail
         foreach ($sec in 0..10) { New-Item -ItemType Directory -Path (Join-Path $roDir ("AmIHacked_{0}.json" -f (Get-Date).AddSeconds($sec).ToString("yyyy-MM-dd_HHmmss"))) -Force | Out-Null }
-        $roOut = & "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $roDir -Offline -CIMode -ExportJson -SkipModules Processes,Network,Accounts,FileSystem,DefenseEvasion,Baseline *>&1
+        $roOut = & "$repoRoot\AmIHacked.ps1" -ConfigPath $testConfigPath -AllowWritableToolFolder -OutputPath $roDir -Offline -CIMode -ExportJson -SkipModules Processes,Network,Accounts,FileSystem,DefenseEvasion,Baseline *>&1
         $roExit = $LASTEXITCODE
         $roText = $roOut -join "`n"
         $roSummary = $null
@@ -1916,9 +1922,9 @@ try {
         # A Defender exclusion of a whole drive is CRITICAL: mock it so the scan is COMPROMISED
         function Get-MpPreference { [PSCustomObject]@{ ExclusionPath = @("C:\"); ExclusionProcess = @(); ExclusionExtension = @() } }
         try {
-            $cbOut = & "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $cbDir -Offline -CIMode -CreateBaseline -Modules FileSystem -SkipModules Baseline *>&1 | Out-String
+            $cbOut = & "$repoRoot\AmIHacked.ps1" -ConfigPath $testConfigPath -AllowWritableToolFolder -OutputPath $cbDir -Offline -CIMode -CreateBaseline -Modules FileSystem -SkipModules Baseline *>&1 | Out-String
             $cbRefused = -not (Test-Path (Join-Path $cbDir "baseline_latest.json")) -and $cbOut -match "Baseline NOT created"
-            & "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $cbDir -Offline -CIMode -CreateBaseline -Force -Modules FileSystem -SkipModules Baseline *>&1 | Out-Null
+            & "$repoRoot\AmIHacked.ps1" -ConfigPath $testConfigPath -AllowWritableToolFolder -OutputPath $cbDir -Offline -CIMode -CreateBaseline -Force -Modules FileSystem -SkipModules Baseline *>&1 | Out-Null
         } finally {
             Remove-Item Function:\Get-MpPreference
         }
@@ -1930,7 +1936,7 @@ try {
         $intDir = Join-Path $testTempDir "reports_interrupted"
         New-Item -ItemType Directory -Path $intDir -Force | Out-Null
         $intPs = [powershell]::Create()
-        [void]$intPs.AddScript("& '$repoRoot\AmIHacked.ps1' -AllowWritableToolFolder -OutputPath '$intDir' -Offline -CIMode -Modules Processes,FileSystem -SkipModules Baseline")
+        [void]$intPs.AddScript("& '$repoRoot\AmIHacked.ps1' -ConfigPath '$testConfigPath' -AllowWritableToolFolder -OutputPath '$intDir' -Offline -CIMode -Modules Processes,FileSystem -SkipModules Baseline")
         $intHandle = $intPs.BeginInvoke()
         # Stop (as Ctrl+C does) once the first module has finished ("Done" from Write-SectionEnd)
         $intWatch = [Diagnostics.Stopwatch]::StartNew()
@@ -1947,14 +1953,14 @@ try {
         # Exactly the recipe in README.md / CLAUDE.md: 2>&1 capture, split on the delimiter
         $recipeDir = Join-Path $testTempDir "reports_recipe"
         New-Item -ItemType Directory -Path $recipeDir -Force | Out-Null
-        $output = & "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $recipeDir -Offline -CIMode `
+        $output = & "$repoRoot\AmIHacked.ps1" -ConfigPath $testConfigPath -AllowWritableToolFolder -OutputPath $recipeDir -Offline -CIMode `
             -SkipModules Processes,Network,Accounts,FileSystem,DefenseEvasion,Baseline 2>&1
         $recipeSummary = $null
         try { $recipeSummary = (($output -join "`n") -split "---AMIHACKED-SUMMARY-JSON---")[-1].Trim() | ConvertFrom-Json } catch {}
         Assert-True ($null -ne $recipeSummary -and $recipeSummary.verdict -and $null -ne $recipeSummary.critical) "Documented 2>&1 recipe captures and parses the CI summary"
         $cmpDir = Join-Path $testTempDir "reports_compare"
         New-Item -ItemType Directory -Path $cmpDir -Force | Out-Null
-        $cmpOut = & "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $cmpDir -Offline -CIMode -CompareTo $prevJson -SkipModules Processes,Network,Accounts,FileSystem,DefenseEvasion,Baseline 2>&1
+        $cmpOut = & "$repoRoot\AmIHacked.ps1" -ConfigPath $testConfigPath -AllowWritableToolFolder -OutputPath $cmpDir -Offline -CIMode -CompareTo $prevJson -SkipModules Processes,Network,Accounts,FileSystem,DefenseEvasion,Baseline 2>&1
         $cmpSummary = $null
         try { $cmpSummary = (($cmpOut -join "`n") -split "---AMIHACKED-SUMMARY-JSON---")[-1].Trim() | ConvertFrom-Json } catch {}
         Assert-True ($null -ne $cmpSummary.changes -and $cmpSummary.changes.resolved -eq 2 -and ($cmpSummary.changes.new + $cmpSummary.changes.unchanged) -eq $cmpSummary.total) "-CompareTo puts new/unchanged/resolved counts in the CI summary" "$($cmpSummary.changes | ConvertTo-Json -Compress)"
@@ -1964,14 +1970,14 @@ try {
         $hostExe = (Get-Process -Id $PID).Path
         $niOutputDir = Join-Path $testTempDir "reports_noni"
         New-Item -ItemType Directory -Path $niOutputDir -Force | Out-Null
-        $niOutput = & $hostExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $niOutputDir -Offline `
+        $niOutput = & $hostExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$repoRoot\AmIHacked.ps1" -ConfigPath $testConfigPath -AllowWritableToolFolder -OutputPath $niOutputDir -Offline `
             -SkipModules Processes,Network,Accounts,FileSystem,DefenseEvasion,Baseline 2>&1 | Out-String
         Assert-True ($niOutput -match "---AMIHACKED-SUMMARY-JSON---") "Host started with -NonInteractive auto-enables CI mode"
 
         Write-TestHeader "Missing -BaselinePath"
         $bpOutputDir = Join-Path $testTempDir "reports_bp"
         New-Item -ItemType Directory -Path $bpOutputDir -Force | Out-Null
-        & "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $bpOutputDir -Offline -CIMode -ExportJson -BaselinePath (Join-Path $testTempDir "missing.json") `
+        & "$repoRoot\AmIHacked.ps1" -ConfigPath $testConfigPath -AllowWritableToolFolder -OutputPath $bpOutputDir -Offline -CIMode -ExportJson -BaselinePath (Join-Path $testTempDir "missing.json") `
             -SkipModules Processes,Network,Accounts,FileSystem,DefenseEvasion *>&1 | Out-Null
         $bpJson = Get-ChildItem $bpOutputDir -Filter "AmIHacked_*.json" | Select-Object -First 1
         $bpFindings = if ($bpJson) { (Get-Content $bpJson.FullName -Raw | ConvertFrom-Json).Findings } else { @() }
@@ -1984,7 +1990,7 @@ try {
         New-Item -ItemType Directory -Path $wfDir -Force | Out-Null
         $wfSkip = @("Processes", "Network", "Accounts", "FileSystem", "DefenseEvasion", "Baseline")
         $global:LASTEXITCODE = -1
-        $wfOut = & "$repoRoot\AmIHacked.ps1" -OutputPath $wfDir -Offline -CIMode -SkipModules $wfSkip *>&1
+        $wfOut = & "$repoRoot\AmIHacked.ps1" -ConfigPath $testConfigPath -OutputPath $wfDir -Offline -CIMode -SkipModules $wfSkip *>&1
         $wfExit = $LASTEXITCODE
         $wfText = @($wfOut | ForEach-Object { "$_" }) -join "`n"
         if ($adminNow -and $repoWritable) {
@@ -1992,7 +1998,7 @@ try {
             $wfLeaks = @($wfOut | ForEach-Object { "$_" } | Where-Object { $line = $_; @($identityValues | Where-Object { $line -match ('(?<![A-Za-z0-9_])' + [regex]::Escape($_) + '(?![A-Za-z0-9_])') }).Count -gt 0 })
             Assert-True ($wfLeaks.Count -eq 0) "The refusal message is redacted under -CIMode" "$($wfLeaks.Count) lines"
             $global:LASTEXITCODE = -1
-            $ovOut = & "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $wfDir -Offline -CIMode -ExportJson -SkipModules $wfSkip *>&1
+            $ovOut = & "$repoRoot\AmIHacked.ps1" -ConfigPath $testConfigPath -AllowWritableToolFolder -OutputPath $wfDir -Offline -CIMode -ExportJson -SkipModules $wfSkip *>&1
             $ovExit = $LASTEXITCODE
             $ovSummary = $null
             try { $ovSummary = ((@($ovOut | ForEach-Object { "$_" }) -join "`n") -split "---AMIHACKED-SUMMARY-JSON---")[-1].Trim() | ConvertFrom-Json } catch {}

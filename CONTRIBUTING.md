@@ -78,6 +78,12 @@ The test harness:
 
 The scans in steps 2 to 4 run against the machine you run the harness on, and step 2 writes a real HKCU Run key and files in `%TEMP%` (removed again unless you pass `-KeepArtifacts`). Their output contains that machine's real processes, services and IPs, so don't paste it into issues or docs. For sample output, use `.\scripts\New-DemoOutput.ps1`, which runs the scanner on synthetic data and regenerates the website's examples, the sample report, the rule catalog and `assets/demo.svg`.
 
+When you add tests:
+
+- Start each group with `Write-TestHeader`. It removes every mock function the previous group defined and puts back the real `lib\` and `modules\` functions, so define the mocks a group needs inside that group.
+- Use `Assert-True <condition> "<what should hold>" "<detail shown on failure>"`.
+- Pass `-ConfigPath $testConfigPath` to every scan the harness starts. That file is `config/config.example.json` without suppressions or API keys, so your own `config/config.json` never changes the results (the harness checks this).
+
 Some tests need an elevated (Administrator) PowerShell to see everything; they still run, with fewer findings, without it. The harness runs under both Windows PowerShell 5.1 and PowerShell 7 in CI.
 
 Run the static checks too (CI gates on both):
