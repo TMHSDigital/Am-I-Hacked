@@ -443,6 +443,11 @@ try {
 
         Write-Section $mod.Description
         try {
+            # Modules share one scope with the rest of the scan: a function a module redefines changes it for every later check
+            $redefined = @(Get-ModuleFunctionConflict -Path $modulePath)
+            if ($redefined.Count -gt 0) {
+                Write-Status "WARNING: $($mod.File) redefines $($redefined -join ', '), which the rest of the scan also uses" -Color Yellow
+            }
             . $modulePath
             $functionName = "Invoke-$($mod.Name)Checks"
             & $functionName

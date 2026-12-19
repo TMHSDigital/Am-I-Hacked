@@ -61,13 +61,14 @@ All modules feed into a global `$script:Findings` ArrayList via the `Add-Finding
 
 Modules in `modules/` are self-contained. Each must have:
 - A metadata comment block (Name, Description, Category, Author)
-- A single exported function named `Invoke-{ModuleName}Checks`
+- A function named `Invoke-{ModuleName}Checks`
+- Any helpers only that module uses (shared ones go in `lib/Helpers.ps1`). All files share one scope: the harness fails if a function name is defined in two files, and the orchestrator warns when a module redefines a loaded function (`Get-ModuleFunctionConflict`)
 
 Adding a new `modules/Check-Foo.ps1` with `Invoke-FooChecks` is all that's needed — no registration required.
 
 ### Key Libraries
 
-- **`lib/Helpers.ps1`** — Console output formatting, `Add-Finding`, baseline export/compare/diff, file signature verification, IP validation, trust-list lookups.
+- **`lib/Helpers.ps1`** — Console output formatting, `Add-Finding`, baseline export/compare/diff, file signature verification, trust-list lookups: code used by more than one module, the orchestrator or the report.
 - **`lib/ReportGenerator.ps1`** — Generates the self-contained HTML report. Embeds all CSS/JS inline. Includes severity filtering, MITRE ATT&CK badge links, copy-paste remediation commands, and a "Terminal Mode" theme.
 
 ### Configuration (`config/config.json`)

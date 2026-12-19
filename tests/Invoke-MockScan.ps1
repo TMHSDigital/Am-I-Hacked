@@ -86,6 +86,8 @@ try {
 
     . "$repoRoot\lib\Helpers.ps1"
     . "$repoRoot\lib\ReportGenerator.ps1"
+    # Helpers used by only one module live in that module file: load every module for the unit tests
+    foreach ($moduleFile in Get-ChildItem "$repoRoot\modules" -Filter "Check-*.ps1") { . $moduleFile.FullName }
     # TEMP can be an 8.3 path (GitHub runners use C:\Users\RUNNER~1); findings report long paths, so tests use the long form
     $testTempDir = (Get-LongPath $testTempDir).TrimEnd('\')
 
@@ -351,6 +353,23 @@ try {
     }
     $catWrong = @($moduleCats.Keys | Where-Object { $moduleCats[$_].Count -gt 0 -and (Get-ModuleCategory $_) -notin $moduleCats[$_] })
     Assert-True ($catWrong.Count -eq 0) "Module errors use the same category as the module's findings" ($catWrong -join ", ")
+
+    Write-TestHeader "Function Names"
+    # The orchestrator, lib\ and every module share one scope: a name defined in two files would silently replace the other
+    $fnFiles = @{}
+    foreach ($codeFile in @(Get-Item "$repoRoot\AmIHacked.ps1") + @(Get-ChildItem "$repoRoot\lib", "$repoRoot\modules" -Filter "*.ps1")) {
+        $fnAst = [System.Management.Automation.Language.Parser]::ParseFile($codeFile.FullName, [ref]$null, [ref]$null)
+        foreach ($fn in $fnAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) {
+            if (-not $fnFiles.ContainsKey($fn.Name)) { $fnFiles[$fn.Name] = [System.Collections.Generic.List[string]]::new() }
+            if (-not $fnFiles[$fn.Name].Contains($codeFile.Name)) { $fnFiles[$fn.Name].Add($codeFile.Name) }
+        }
+    }
+    $fnShared = @($fnFiles.Keys | Where-Object { $fnFiles[$_].Count -gt 1 } | ForEach-Object { "$_ ($($fnFiles[$_] -join ', '))" })
+    Assert-True ($fnFiles.Count -ge 100 -and $fnShared.Count -eq 0) "No function name is defined in more than one script file" ($fnShared -join "; ")
+    $conflictModule = Join-Path $testTempDir "Check-Conflict.ps1"
+    Set-Content -LiteralPath $conflictModule -Value "function Write-Status { }`nfunction Test-AihUniqueHelperName { }`nfunction Invoke-ConflictChecks { }" -Encoding UTF8
+    $conflicts = @(Get-ModuleFunctionConflict -Path $conflictModule)
+    Assert-True ($conflicts.Count -eq 1 -and $conflicts[0] -eq "Write-Status") "A module that redefines a loaded function is detected before it is loaded" ($conflicts -join ", ")
 
     Write-TestHeader "Remediation Command Quoting"
     $quoteCases = @("plain.lnk", "it's.lnk", ("typo" + [char]0x2019 + "s.lnk"), ("a" + [char]0x2018 + "b" + [char]0x201B + ".lnk"), "dollar `$(x).lnk")
@@ -657,7 +676,7 @@ try {
     . "$repoRoot\modules\Check-DefenseEvasion.ps1"
     function Get-TrustedRootThumbprints { [PSCustomObject]@{ Thumbprints = @{}; PolicyThumbprints = @{}; FromCtl = $false; CtlProblem = "its signature does not verify (mock)" } }
     $script:Findings = [System.Collections.ArrayList]::new()
-    try { Invoke-DefenseEvasionChecks *> $null } finally { Remove-Item Function:\Get-TrustedRootThumbprints; . "$repoRoot\lib\Helpers.ps1" }
+    try { Invoke-DefenseEvasionChecks *> $null } finally { Remove-Item Function:\Get-TrustedRootThumbprints; . "$repoRoot\modules\Check-DefenseEvasion.ps1" }
     $ctlHits = @($script:Findings | Where-Object { $_.RuleId -eq "AIH-DE-AUTHROOT-CTL-INVALID" })
     Assert-True ($ctlHits.Count -eq 1 -and $ctlHits[0].Severity -eq "CRITICAL" -and $ctlHits[0].Description -match "mock") "A cached CTL that fails verification is reported as CRITICAL" "$($ctlHits.Count) findings"
 
@@ -899,6 +918,7 @@ try {
     }
     Remove-Item Function:\Get-MpComputerStatus, Function:\Get-ActiveThirdPartyAV
     . "$repoRoot\lib\Helpers.ps1"
+    . "$repoRoot\modules\Check-DefenseEvasion.ps1"
 
     Write-TestHeader "Defense Checks Without Their Data Source"
     function Get-MpComputerStatus { [CmdletBinding()] param() Write-Error "0x800106ba: the service is not running" }
@@ -914,6 +934,7 @@ try {
         $unreadableBaselineExclusions = Get-BaselineDefenderExclusion
     } finally {
         Remove-Item Function:\Get-MpComputerStatus, Function:\Get-MpPreference, Function:\Get-ActiveThirdPartyAV, Function:\Get-WinEvent
+        . "$repoRoot\modules\Check-DefenseEvasion.ps1"
     }
     $defNoStatus = @($script:Findings | Where-Object { $_.RuleId -in @("AIH-DE-DEFENDER-UNQUERYABLE", "AIH-DE-DEFENDER-SERVICE-STOPPED") -and $_.Severity -ne "INFO" })
     Assert-True ($defNoStatus.Count -eq 1) "Defender status that cannot be read is reported (and not as INFO when no other antivirus is active)" (($script:Findings | ForEach-Object RuleId) -join ", ")
@@ -924,7 +945,8 @@ try {
 
     Write-TestHeader "FileSystem Check Isolation"
     . "$repoRoot\modules\Check-FileSystem.ps1"
-    $fsChecks = @(Get-Command -CommandType Function -Name "Test-*" | Where-Object { $_.ScriptBlock.File -like "*\modules\Check-FileSystem.ps1" } | ForEach-Object Name)
+    # The checks are the module's Test-* functions without parameters (its Test-* helpers take arguments)
+    $fsChecks = @(Get-Command -CommandType Function -Name "Test-*" | Where-Object { $_.ScriptBlock.File -like "*\modules\Check-FileSystem.ps1" -and $_.Parameters.Count -eq 0 } | ForEach-Object Name)
     $script:FsCalls = [System.Collections.ArrayList]::new()
     foreach ($fsCheck in $fsChecks) {
         Set-Item -Path "Function:\$fsCheck" -Value ([scriptblock]::Create("`$script:FsCalls.Add('$fsCheck') | Out-Null"))
@@ -1019,7 +1041,7 @@ try {
     $goodProfile = Join-Path $profDir "good_profile.ps1"; 'Invoke-Expression (&starship init powershell)' | Set-Content $goodProfile
     function Get-PowerShellProfileCandidates { param([switch]$AllUsers) [PSCustomObject]@{ Name = "bad"; Path = $badProfile; Owner = "u" }; [PSCustomObject]@{ Name = "good"; Path = $goodProfile; Owner = "u" } }
     $script:Findings = [System.Collections.ArrayList]::new()
-    try { Invoke-DefenseEvasionChecks *> $null } finally { Remove-Item Function:\Get-PowerShellProfileCandidates; . "$repoRoot\lib\Helpers.ps1" }
+    try { Invoke-DefenseEvasionChecks *> $null } finally { Remove-Item Function:\Get-PowerShellProfileCandidates; . "$repoRoot\modules\Check-DefenseEvasion.ps1" }
     $profHits = @($script:Findings | Where-Object { $_.RuleId -eq "AIH-DE-PS-PROFILE" -and "$($_.Key)" -like "$profDir*" })
     Assert-True ($profHits.Count -eq 1 -and $profHits[0].Key -eq $badProfile) "An injected download cradle in a profile is reported; a prompt-tool init line is not" (($profHits | ForEach-Object Key) -join ", ")
 

@@ -499,3 +499,168 @@ function Invoke-NetworkChecks {
     }
 
 }
+
+# ── Helpers used only by this module ──────────────────────────────────────────
+
+function Test-IsUncommonRemotePort {
+    # Outbound connections to a well-known port below 1024 that is not in CommonRemotePorts.
+    # TrustedPorts is for listeners only and is deliberately not consulted here.
+    param([int]$Port)
+    return ($Port -lt 1024 -and $Port -notin @($script:Config.CommonRemotePorts))
+}
+
+function Test-IsTrustedIP {
+    param([string]$IP)
+
+    if (-not $script:Config.TrustedIPs) { return $false }
+
+    foreach ($trusted in $script:Config.TrustedIPs) {
+        if ($trusted -match "/") {
+            if (Test-IPInCIDR -IP $IP -CIDR $trusted) { return $true }
+        } else {
+            if ($IP -eq $trusted) { return $true }
+        }
+    }
+    return $false
+}
+
+function Test-IPInCIDR {
+    param([string]$IP, [string]$CIDR)
+    try {
+        $parts = $CIDR -split "/"
+        # A malformed prefix ("10.0.0.0/", "/x", "/99") must never match: [int]"" would be /0, i.e. every address
+        if ($parts.Count -ne 2 -or $parts[1] -notmatch '^\d{1,3}$') { return $false }
+        $network = [System.Net.IPAddress]::Parse($parts[0])
+        $maskBits = [int]$parts[1]
+        $target = [System.Net.IPAddress]::Parse($IP)
+
+        $netBytes = $network.GetAddressBytes()
+        $targetBytes = $target.GetAddressBytes()
+
+        if ($netBytes.Length -ne $targetBytes.Length) { return $false }
+        if ($maskBits -gt $netBytes.Length * 8) { return $false }
+
+        $fullBytes = [math]::Floor($maskBits / 8)
+        $remainBits = $maskBits % 8
+
+        for ($i = 0; $i -lt $fullBytes; $i++) {
+            if ($netBytes[$i] -ne $targetBytes[$i]) { return $false }
+        }
+
+        if ($remainBits -gt 0) {
+            # -shl yields an [int] (e.g. 0xFF -shl 4 = 4080); keep only the low byte before comparing
+            $mask = (0xFF -shl (8 - $remainBits)) -band 0xFF
+            if (($netBytes[$fullBytes] -band $mask) -ne ($targetBytes[$fullBytes] -band $mask)) {
+                return $false
+            }
+        }
+
+        return $true
+    } catch {
+        Write-Verbose "Test-IPInCIDR: cannot compare '$IP' with '$CIDR': $($_.Exception.Message)"
+        return $false
+    }
+}
+
+function Test-IsPrivateIP {
+    <# Private, loopback, link-local, CGNAT and IPv6 unique-local addresses (not routed on the public internet). #>
+    param([string]$IP)
+    $addr = $null
+    if (-not [System.Net.IPAddress]::TryParse(($IP -replace '%.*$', ''), [ref]$addr)) { return $false }
+    if ($addr.IsIPv4MappedToIPv6) { $addr = $addr.MapToIPv4() }
+    $ranges = @(
+        "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",   # RFC 1918
+        "127.0.0.0/8", "169.254.0.0/16", "100.64.0.0/10",   # loopback, link-local (APIPA), carrier-grade NAT
+        "::1/128", "fe80::/10", "fc00::/7"                  # IPv6 loopback, link-local, unique-local
+    )
+    foreach ($range in $ranges) {
+        if (Test-IPInCIDR $addr.ToString() $range) { return $true }
+    }
+    return $false
+}
+
+function Get-PacUrlSeverity {
+    <#
+        Severity for a proxy auto-config (PAC) URL: CRITICAL for local files, raw-IP hosts or
+        user-writable paths (typical of adware and banking trojans), INFO when delivered by
+        Group Policy, otherwise WARNING.
+    #>
+    param([string]$Url, [bool]$FromPolicy = $false)
+    $u = "$Url".Trim()
+    $isFile = $u -match '^file:' -or $u -match '^[a-zA-Z]:\\' -or $u -match '^\\\\'
+    $isRawIp = $u -match '^[a-z]+://(\d{1,3}\.){3}\d{1,3}([:/]|$)' -or $u -match '^[a-z]+://\[[0-9a-fA-F:]+\]'
+    $isUserWritable = $u -match '(?i)\\Users\\|/Users/|AppData|\\Temp\\|/Temp/'
+    if ($isFile -or $isRawIp -or $isUserWritable) { return "CRITICAL" }
+    if ($FromPolicy) { return "INFO" }
+    return "WARNING"
+}
+
+function ConvertFrom-WinHttpSettings {
+    <#
+        Decodes the WinHttpSettings blob (HKLM\...\Internet Settings\Connections):
+        DWORD version, DWORD counter, DWORD flags (bit 0x2 = named proxy), DWORD proxy length,
+        proxy (ASCII), DWORD bypass length, bypass list (ASCII).
+    #>
+    param([byte[]]$Bytes)
+    if (-not $Bytes -or $Bytes.Length -lt 16) { return $null }
+    $flags = [BitConverter]::ToInt32($Bytes, 8)
+    $proxyLen = [BitConverter]::ToInt32($Bytes, 12)
+    $proxy = ""
+    $bypass = ""
+    if ($proxyLen -gt 0 -and $Bytes.Length -ge 16 + $proxyLen) {
+        $proxy = [System.Text.Encoding]::ASCII.GetString($Bytes, 16, $proxyLen)
+        $bypassOffset = 16 + $proxyLen
+        if ($Bytes.Length -ge $bypassOffset + 4) {
+            $bypassLen = [BitConverter]::ToInt32($Bytes, $bypassOffset)
+            if ($bypassLen -gt 0 -and $Bytes.Length -ge $bypassOffset + 4 + $bypassLen) {
+                $bypass = [System.Text.Encoding]::ASCII.GetString($Bytes, $bypassOffset + 4, $bypassLen)
+            }
+        }
+    }
+    return [PSCustomObject]@{ UsesProxy = (($flags -band 0x2) -ne 0 -and $proxy); Proxy = $proxy; Bypass = $bypass }
+}
+
+function Get-HostsSecurityEntry {
+    <#
+        Returns hosts-file lines that map a security or update host (exact name or subdomain).
+        Lines are parsed into IP + host tokens with comments stripped, so ad/telemetry blocklists
+        (doubleclick.net, google-analytics.com, ...) and words inside comments do not match.
+    #>
+    param([string[]]$Lines)
+    $securityHosts = @(
+        "windowsupdate.com", "windowsupdate.microsoft.com", "update.microsoft.com", "delivery.mp.microsoft.com",
+        "definitionupdates.microsoft.com", "wdcp.microsoft.com", "wdcpalt.microsoft.com",
+        "smartscreen.microsoft.com", "smartscreen-prod.microsoft.com", "security.microsoft.com",
+        "virustotal.com", "malwarebytes.com", "norton.com", "symantec.com", "kaspersky.com", "kaspersky-labs.com",
+        "avast.com", "avg.com", "bitdefender.com", "bitdefender.net", "eset.com", "sophos.com",
+        "mcafee.com", "trendmicro.com", "f-secure.com", "avira.com"
+    )
+    $result = [System.Collections.ArrayList]::new()
+    foreach ($line in $Lines) {
+        if (-not $line) { continue }
+        $content = ($line -replace '#.*$', '').Trim()
+        if (-not $content) { continue }
+        $tokens = @($content -split '\s+')
+        if ($tokens.Count -lt 2) { continue }
+        foreach ($hostName in $tokens[1..($tokens.Count - 1)]) {
+            $h = $hostName.ToLowerInvariant().TrimEnd('.')
+            $isSecurity = $false
+            foreach ($d in $securityHosts) {
+                if ($h -eq $d -or $h.EndsWith(".$d")) { $isSecurity = $true; break }
+            }
+            if ($isSecurity) { $result.Add($line) | Out-Null; break }
+        }
+    }
+    return $result.ToArray()
+}
+
+function Test-IsTrustedDomain {
+    param([string]$Hostname)
+    if (-not $Hostname) { return $false }
+    if (-not $script:Config.TrustedDomainSuffixes) { return $false }
+    foreach ($suffix in $script:Config.TrustedDomainSuffixes) {
+        # DNS names are case-insensitive
+        if ($Hostname.EndsWith($suffix, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+    }
+    return $false
+}

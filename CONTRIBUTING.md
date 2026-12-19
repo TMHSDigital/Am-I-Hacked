@@ -56,6 +56,7 @@ function Invoke-YourModuleNameChecks {
 - **Rule IDs**: Every `Add-Finding` call needs a constant `-RuleId "AIH-<AREA>-<NAME>"` (uppercase, unique, never renamed once released) and, when the finding is about a specific item, a `-Key` that identifies it (file path, account, port, ...). Add each new rule ID to [docs/RULES.md](docs/RULES.md); the test harness fails if code and docs disagree.
 - **MITRE ATT&CK**: Every detection should include a `-MITRE @("T1xxx.xxx")` array of relevant technique IDs. Status findings (a lookup skipped, a check that could not run) don't need one.
 - **Redaction**: Handled automatically by `Add-Finding`. Module authors do not need to mask sensitive data.
+- **Helper functions**: Put a helper that only your module uses in your module file. `lib/Helpers.ps1` is for code that two or more modules, the orchestrator or the report use. The orchestrator, `lib/` and every module run in one scope, so a name must be defined in only one file: the harness fails on a name defined twice, and the scan warns when a module redefines a function that is already loaded.
 - **Non-interactive mode**: `$script:NonInteractive` is set when `-CIMode` is used or the environment is non-interactive. Modules do not need to check it.
 
 ## Running the Test Harness

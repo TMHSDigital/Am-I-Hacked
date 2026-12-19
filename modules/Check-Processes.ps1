@@ -305,3 +305,66 @@ function Invoke-ProcessesChecks {
     }
 
 }
+
+# ── Helpers used only by this module ──────────────────────────────────────────
+
+function Protect-CommandLine {
+    <#
+        Masks common secret shapes in a process command line before it is stored in a finding:
+        --password/--token/--api-key style options, key=value pairs (connection strings, query strings),
+        Bearer tokens and credentials embedded in URLs. The option names stay so the finding remains readable.
+    #>
+    param([string]$CommandLine)
+    if (-not $CommandLine) { return $CommandLine }
+    $names = '(?:password|passwd|pwd|pass|passphrase|token|secret|client[-_]?secret|api[-_]?key|apikey|access[-_]?key|auth|sas|sig)'
+    $masked = $CommandLine
+    # --password value / -token:value / /pwd=value
+    $masked = $masked -replace "(?i)((?:^|\s)(?:--?|/)$names(?:[=:]|\s+))(""[^""]*""|'[^']*'|[^\s""']+)", '$1****'
+    # key=value inside connection strings, query strings and environment-style pairs
+    $masked = $masked -replace "(?i)((?:^|[;&?\s""'])$names=)([^;&\s""']+)", '$1****'
+    # Authorization: Bearer <token>
+    $masked = $masked -replace '(?i)(Bearer\s+)[A-Za-z0-9\-._~+/]+=*', '$1****'
+    # scheme://user:password@host
+    $masked = $masked -replace '(?i)(\b[a-z][a-z0-9+.-]*://[^:/\s@]+:)[^@\s/]+(@)', '$1****$2'
+    return $masked
+}
+
+function Test-UnquotedServicePath {
+    <#
+        True when a service's executable path is unquoted and contains a space, outside \Windows\.
+        Only the executable part (up to ".exe") is considered, so spaces in arguments don't count.
+    #>
+    param([string]$PathName)
+    if (-not $PathName -or $PathName.TrimStart() -match '^"') { return $false }
+    $exePart = if ($PathName -match '^(.*?\.exe)(\s|$)') { $Matches[1] } else { $PathName }
+    return ($exePart -match ' ' -and $exePart -notmatch '^[A-Za-z]:\\Windows\\')
+}
+
+function Test-IsInTrustedAppDir {
+    <#
+        Whether a path lies in one of the configured TrustedAppDirs, anchored right below Program Files or the
+        user's AppData folders (for example %LOCALAPPDATA%\Discord\...), never inside a temp folder.
+    #>
+    param([string]$Path)
+    if (-not $Path -or -not $script:Config.TrustedAppDirs) { return $false }
+    $tempRoots = @(Get-UniqueDirectory @($env:TEMP, "$env:LOCALAPPDATA\Temp", "$env:SystemRoot\Temp")) | ForEach-Object { $_.TrimEnd('\') + '\' }
+    if (@($tempRoots | Where-Object { $Path.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0) { return $false }
+    $roots = @($env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:LOCALAPPDATA, "$env:LOCALAPPDATA\Programs", $env:APPDATA) | Where-Object { $_ } | ForEach-Object { $_.TrimEnd('\') + '\' }
+    foreach ($root in $roots) {
+        if (-not $Path.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) { continue }
+        $rel = $Path.Substring($root.Length)
+        foreach ($dir in @($script:Config.TrustedAppDirs)) {
+            $d = "$dir".Trim('\').Replace('\\', '\')
+            if ($d -and $rel.StartsWith("$d\", [StringComparison]::OrdinalIgnoreCase)) { return $true }
+        }
+    }
+    return $false
+}
+
+function Test-IsSystemOrProgramPath {
+    <# Whether a path is under the Windows or Program Files folders (writable only by administrators). #>
+    param([string]$Path)
+    if (-not $Path) { return $false }
+    $roots = @($env:SystemRoot, $env:ProgramFiles, ${env:ProgramFiles(x86)}) | Where-Object { $_ } | ForEach-Object { $_.TrimEnd('\') + '\' }
+    return (@($roots | Where-Object { $Path.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0)
+}

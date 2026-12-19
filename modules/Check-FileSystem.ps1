@@ -956,3 +956,123 @@ function Test-DefenderExclusion {
         Add-CheckError -Module "FileSystem" -Check "Defender exclusions" -Reason "$_ (may need admin)"
     }
 }
+
+# ── Helpers used only by this module ──────────────────────────────────────────
+
+function Invoke-VirusTotalLookups {
+    <#
+        Looks up file hashes on VirusTotal. At most -MaxLookups requests are sent, whatever the
+        responses (404 "unknown" counts too). A rejected key (401/403) or rate limit (429) stops the
+        loop with a visible status line; other errors are reported per file.
+    #>
+    param([object[]]$Files, [string]$ApiKey, [int]$MaxLookups)
+    $checked = 0
+    $failed = 0
+    $lastError = ""
+
+    foreach ($file in $Files) {
+        if ($checked -ge $MaxLookups) {
+            Write-Status "MaxVTLookups ($MaxLookups) reached. Remaining files skipped." -Color Yellow
+            break
+        }
+
+        try {
+            $hash = (Get-FileHash $file.FullName -Algorithm SHA256 -ErrorAction SilentlyContinue).Hash
+            if (-not $hash) { continue }
+
+            # Count the attempt before sending it, so 404s and errors also use up the budget
+            $checked++
+            $vtResponse = Invoke-RestMethod -Uri "https://www.virustotal.com/api/v3/files/$hash" `
+                -Headers @{ "x-apikey" = $ApiKey } `
+                -Method GET -TimeoutSec 15 -ErrorAction Stop
+
+            $stats = $vtResponse.data.attributes.last_analysis_stats
+            $detections = $stats.malicious + $stats.suspicious
+
+            if ($detections -gt 0) {
+                $severity = if ($detections -ge 5) { "CRITICAL" } else { "WARNING" }
+
+                Add-Finding -Severity $severity -Category "FileSystem" `
+                    -RuleId "AIH-FS-VT-DETECTION" -Key "$($file.FullName)" `
+                    -Title "VirusTotal Detection: $($file.Name) ($detections engines)" `
+                    -Description "File '$($file.Name)' (SHA256: $hash) is flagged by $detections VirusTotal engines ($($stats.malicious) malicious, $($stats.suspicious) suspicious out of $($stats.undetected + $detections) total)." `
+                    -Remediation "Delete this file immediately. Run a full system scan. Consider this system potentially compromised." `
+                    -Details @{
+                        Path = $file.FullName
+                        SHA256 = $hash
+                        Detections = $detections
+                        Malicious = $stats.malicious
+                        Suspicious = $stats.suspicious
+                        Harmless = $stats.harmless
+                        Undetected = $stats.undetected
+                        VTLink = "https://www.virustotal.com/gui/file/$hash"
+                    } `
+                    -MITRE @("T1204.002")
+            }
+        } catch {
+            $status = Get-HttpStatusCode $_
+            if ($status -eq 404) {
+                Add-Finding -Severity "INFO" -Category "FileSystem" `
+                    -RuleId "AIH-FS-VT-UNKNOWN" -Key "$($file.FullName)" `
+                    -Title "Unknown to VirusTotal: $($file.Name)" `
+                    -Description "File '$($file.Name)' hash is not in the VirusTotal database. This means it's either very new, custom-built, or rarely seen — which can be suspicious for executables." `
+                    -Details @{ Path = $file.FullName }
+            } elseif ($status -in @(401, 403)) {
+                Write-Status "VirusTotal rejected the API key (HTTP $status). Check 'VirusTotalAPIKey' in config.json. Remaining files skipped." -Color Yellow
+                $failed++; $lastError = "HTTP $status (API key rejected)"
+                break
+            } elseif ($status -eq 429) {
+                Write-Status "VirusTotal quota or rate limit exceeded (HTTP 429). Remaining files skipped." -Color Yellow
+                $failed++; $lastError = "HTTP 429 (quota or rate limit)"
+                break
+            } else {
+                $failed++
+                $lastError = if ($status) { "HTTP $status" } else { $_.Exception.Message }
+                Write-Status "VirusTotal lookup failed for $($file.Name): $lastError" -Color Yellow
+            }
+        }
+    }
+    if ($failed -gt 0) {
+        Add-Finding -Severity "INFO" -Category "FileSystem" -RuleId "AIH-FS-VT-LOOKUP-FAILED" -Key "VirusTotal" `
+            -Title "VirusTotal Lookups Failed" `
+            -Description "$failed VirusTotal lookup(s) failed and later files may not have been checked (last error: $lastError). VirusTotal results are incomplete for this scan." `
+            -Remediation "Check 'VirusTotalAPIKey' in config.json and network access to VirusTotal, then re-run the scan." `
+            -Details @{ Service = "VirusTotal"; Failed = $failed; Items = @($Files).Count; LastError = $lastError }
+    }
+}
+
+function ConvertTo-WmiRefString {
+    <# Formats a binding's Filter/Consumer reference as 'Class.Name="X"' (CIM returns an instance, WMI a path string). #>
+    param($Ref)
+    if ($null -eq $Ref) { return "" }
+    if ($Ref -is [string]) { return $Ref }
+    $class = if ($Ref.CimClass) { $Ref.CimClass.CimClassName } else { $Ref.GetType().Name }
+    return "$class.Name=`"$($Ref.Name)`""
+}
+
+function Get-WmiErrorReason {
+    <# Short reason for a failed CIM query, separating access denied from other errors. #>
+    param($ErrorRecord)
+    $ex = $ErrorRecord.Exception
+    if ("$($ex.NativeErrorCode)" -eq "AccessDenied" -or $ex -is [System.UnauthorizedAccessException]) { return "access denied (run as Administrator)" }
+    return $ex.Message.Trim()
+}
+
+function Test-IsDefaultWmiBinding {
+    <# True for the binding Windows ships by default (SCM Event Log Filter -> NTEventLogEventConsumer "SCM Event Log Consumer"). #>
+    param([string]$Filter, [string]$Consumer)
+    return ($Filter -match '(^|:)__EventFilter\.Name="SCM Event Log Filter"$' -and
+            $Consumer -match '(^|:)NTEventLogEventConsumer\.Name="SCM Event Log Consumer"$')
+}
+
+function Test-IsHostInDomains {
+    <# Whether a host name equals one of the domains or is a subdomain of it (example.com matches a.example.com, not evilexample.com). #>
+    param([string]$HostName, [string[]]$Domains)
+    if (-not $HostName) { return $false }
+    $h = $HostName.TrimEnd('.').ToLowerInvariant()
+    foreach ($d in $Domains) {
+        $d = $d.Trim('.').ToLowerInvariant()
+        if ($h -eq $d -or $h.EndsWith(".$d")) { return $true }
+    }
+    return $false
+}
