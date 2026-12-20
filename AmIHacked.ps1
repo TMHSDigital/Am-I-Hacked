@@ -117,7 +117,7 @@ if ($script:NonInteractive) {
 $script:RedactMap = @{}
 $script:SuppressedCount = 0
 
-$script:Version = "0.7.1"
+$script:Version = "0.7.2"
 
 # ── Elevated scan: refuse to load files that non-administrators can change ───
 # This runs before anything else is loaded: a check inside lib\Helpers.ps1 could be removed by whoever can edit that file.

@@ -219,7 +219,7 @@ $baselineScript = @"
 . '$WorkPath\lib\Helpers.ps1'
 `$script:RunKeyPaths = @()
 `$b = Get-BaselineSnapshot
-`$b.Timestamp = '$($created.ToString("o"))'; `$b.Verdict = 'CLEAN'; `$b.Version = '0.7.1'
+`$b.Timestamp = '$($created.ToString("o"))'; `$b.Verdict = 'CLEAN'; `$b.Version = '0.7.2'
 [IO.File]::WriteAllText('$baselinePath', (`$b | ConvertTo-Json -Depth 5))
 "@
 $hostExe = (Get-Process -Id $PID).Path
@@ -441,7 +441,7 @@ $sb = New-Object System.Text.StringBuilder
 $crit = @($firstLines | Where-Object { ((@($_) | ForEach-Object { $_.Text }) -join "") -match '\[!!!\] CRITICAL' }).Count
 $warn = @($firstLines | Where-Object { ((@($_) | ForEach-Object { $_.Text }) -join "") -match '\[ ! \] WARNING' }).Count
 $info = @($firstLines | Where-Object { ((@($_) | ForEach-Object { $_.Text }) -join "") -match '\[ i \] INFO' }).Count
-$label = "Am I Hacked? 0.7.1 running in PowerShell with -Offline and a pinned baseline. The baseline comparison flags a new scheduled task and a new Defender exclusion; the modules find PowerShell listening on port 4444 and Word starting PowerShell. Verdict: COMPROMISED, $crit critical, $warn warnings, $info info. Synthetic findings."
+$label = "Am I Hacked? 0.7.2 running in PowerShell with -Offline and a pinned baseline. The baseline comparison flags a new scheduled task and a new Defender exclusion; the modules find PowerShell listening on port 4444 and Word starting PowerShell. Verdict: COMPROMISED, $crit critical, $warn warnings, $info info. Synthetic findings."
 $height = 46 + $perPage * 18 + 14
 [void]$sb.AppendLine("<svg xmlns=`"http://www.w3.org/2000/svg`" width=`"860`" height=`"$height`" viewBox=`"0 0 860 $height`" role=`"img`" aria-label=`"$([System.Net.WebUtility]::HtmlEncode($label))`">")
 $typeEnd = Format-KeyTime $typeTime

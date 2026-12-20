@@ -4,6 +4,25 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.7.2] - 2026-12-20
+
+### Added
+- A module that redefines a function the rest of the scan uses gets a warning when it loads, so a `Check-*.ps1` dropped into `modules` cannot quietly replace a shared helper (#56)
+
+### Changed
+- The HTML report is built by smaller renderers that pass every value from the scan through one escaping helper, with static CSS and script. Reports with many findings are generated faster: 3,000 findings take about 10 s instead of 39 s on PowerShell 5.1 (#82)
+
+### Fixed
+- The report's copy button copied a quoted system command with its closing quote, for example `netsh winhttp show proxy'` (#94)
+
+### Internal
+- Helpers used by only one module live in that module, and the harness fails when a function name is defined in two files (#56)
+- Each harness section starts without the previous section's mocks, and every scan the harness starts uses a fixed test config instead of the local `config.json` (#58)
+- Tests for the WMI persistence, ghost and hidden scheduled task, AMSI, ETW and unknown root CA detections (#74)
+- The harness no longer leaves a folder it cannot delete in `%TEMP%` after each run (#95)
+- The website's sample output generator works again after the helper move, and stops when a demo scan records a check error
+- README: console-style header, module scan card and dividers
+
 ## [0.7.1] - 2026-12-18
 
 ### Security
