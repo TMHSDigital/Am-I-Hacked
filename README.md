@@ -207,7 +207,7 @@ If it's a false positive, add a [suppression](#suppressing-false-positives) and 
 | `-Force` | With `-CreateBaseline`: create the baseline anyway (its verdict is recorded and shown on later comparisons) |
 | `-BaselineHash` | SHA-256 printed by `-CreateBaseline`; the baseline is ignored with a WARNING if it no longer matches, and a missing baseline gives a WARNING and an INCOMPLETE verdict |
 | `-CompareTo` | A previous `-ExportJson` file. Findings are matched by rule ID and key: new ones get a NEW badge in the report, and the console, report and CI summary (`changes`) show new, unchanged and resolved counts. The JSON export marks each finding's `Change` and lists the `Resolved` findings. An unreadable file makes the scan INCOMPLETE. Compare runs made with the same `-Redact`/`-CIMode` setting, since keys are compared as written |
-| `-ExportJson` | Emit findings as JSON alongside HTML (each finding has a stable `RuleId` and `Key`) |
+| `-ExportJson` | Emit findings as JSON alongside HTML (each finding has a stable `RuleId` and `Key`, plus a `FindingId`) |
 | `-ExportSarif` | Also write a SARIF 2.1.0 log for SARIF viewers and CI tools (rule IDs, severity levels, fingerprints) |
 | `-VerboseOutput` | Enable verbose console output (same as `-Verbose`) |
 | `-Redact` | Mask operator identity (computer name, username, paths) in all output |
@@ -240,7 +240,7 @@ Unknown module names passed to `-Modules` or `-SkipModules` produce a warning li
 
 - Key order is not fixed. With `-CompareTo`, `changes` is `{"new":…,"unchanged":…,"resolved":…}`
 - Exit code reflects the verdict: **0** = clean, **1** = warnings only, **2** = critical findings detected, **3** = incomplete (a check could not run), **4** = not run: elevated, and non-administrators can change the scanner's files (no summary is printed)
-- The summary carries `schemaVersion` and `exports` (paths of the HTML report and any JSON, SARIF or baseline written). The `-ExportJson` file carries `SchemaVersion` and `Verdict`. The summary uses camelCase keys and the export file PascalCase (the PowerShell object names); fields are only ever added within a schema version.
+- The summary carries `schemaVersion` and `exports` (paths of the HTML report and any JSON, SARIF or baseline written). The `-ExportJson` file carries `SchemaVersion` (3) and `Verdict`; since schema 3 each finding also has `FindingId` (8 lowercase hex characters, 12 on a collision), `Evidence` (warning and critical findings, unless `-NoEvidence`) and `Response` (`null` until a guided response exists). SARIF results carry the same `findingId` and `evidence` under `properties`. The summary uses camelCase keys and the export file PascalCase (the PowerShell object names); fields are only ever added within a schema version.
 
 Sessions started with `powershell.exe -NonInteractive` (or `pwsh -NonInteractive`), and sessions without an interactive desktop such as services, auto-enable CI mode behaviors.
 

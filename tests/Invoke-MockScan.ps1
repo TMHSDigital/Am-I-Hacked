@@ -1040,6 +1040,9 @@ try {
                 $sarifRun.results[0].locations[0].physicalLocation.artifactLocation.uri -eq "file:///C:/Users/REDACTED-USER/AppData/Local/Temp/a.exe" -and
                 -not $sarifRun.results[1].Contains("locations"))
     Assert-True $sarifOk "SARIF log has rules, levels, fingerprints and file locations" ($sarif | ConvertTo-Json -Depth 12 -Compress)
+    Assert-True ($sarifRun.results[0].properties.findingId -eq $f0.FindingId -and $f0.FindingId -match '^[0-9a-f]{8}([0-9a-f]{4})?$') "SARIF results carry properties.findingId" "id: $($sarifRun.results[0].properties.findingId)"
+    $sarifEv = ConvertTo-SarifLog -Findings @([PSCustomObject]@{ RuleId = "AIH-FS-TEMP-FILE"; FindingId = "0123abcd"; Severity = "WARNING"; Category = "FileSystem"; Key = "k"; Title = "t"; Description = "d"; Evidence = [PSCustomObject]@{ Kind = "file"; Sha256 = ("A" * 64) } }) -Version "9.9.9"
+    Assert-True ($sarifEv.runs[0].results[0].properties.evidence.Sha256 -eq ("A" * 64) -and -not $sarifRun.results[0].properties.Contains("evidence")) "SARIF properties.evidence appears only when the finding has Evidence"
     $script:Findings = $null
     $script:Config = Get-DefaultConfig
 
@@ -1903,7 +1906,7 @@ try {
         $jsonRaw = [System.Text.Encoding]::UTF8.GetString($jsonBytes)
         $hasBom = ($jsonBytes.Length -ge 3 -and $jsonBytes[0] -eq 0xEF -and $jsonBytes[1] -eq 0xBB -and $jsonBytes[2] -eq 0xBF)
         Assert-True (-not $hasBom) "JSON export is UTF-8 without BOM"
-        Assert-True ($results.SchemaVersion -eq 2 -and $results.Verdict -in @("CLEAN", "CAUTION", "SUSPICIOUS", "COMPROMISED", "INCOMPLETE")) "The JSON export carries SchemaVersion and the verdict"
+        Assert-True ($results.SchemaVersion -eq 3 -and $results.Verdict -in @("CLEAN", "CAUTION", "SUSPICIOUS", "COMPROMISED", "INCOMPLETE")) "The JSON export carries SchemaVersion and the verdict"
         Assert-True ($jsonRaw -notmatch '\\/Date\(' -and $jsonRaw -match '"ScanTime":\s*"\d{4}-\d{2}-\d{2}T' -and $jsonRaw -match '"Timestamp":\s*"\d{4}-\d{2}-\d{2}T') "JSON export writes dates as ISO 8601 strings"
         $findings = $results.Findings
 
@@ -1932,6 +1935,27 @@ try {
         $noEvJson = Get-ChildItem $noEvDir -Filter "AmIHacked_*.json" -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike "*.map.json" } | Select-Object -First 1
         $noEvFindings = if ($noEvJson) { @((Get-Content $noEvJson.FullName -Raw | ConvertFrom-Json).Findings) } else { @() }
         Assert-True ($noEvFindings.Count -gt 0 -and @($noEvFindings | Where-Object { $_.PSObject.Properties['Evidence'] }).Count -eq 0) "-NoEvidence leaves every finding without Evidence" "findings=$($noEvFindings.Count)"
+
+        Write-TestHeader "Export Schema 3 (scan)"
+        Assert-True ($findings.Count -gt 0 -and @($findings | Where-Object { $_.FindingId -notmatch '^[0-9a-f]{8}([0-9a-f]{4})?$' }).Count -eq 0) "Every JSON finding has a FindingId" "findings=$($findings.Count)"
+        Assert-True ($findings.Count -gt 0 -and @($findings | Where-Object { -not $_.PSObject.Properties['Response'] }).Count -eq 0) "Every JSON finding has a Response property (null until a response exists)"
+        $evJson = @($findings | Where-Object { $_.PSObject.Properties['Evidence'] -and $_.Evidence })
+        Assert-True ($evJson.Count -ge 1) "JSON findings carry Evidence for warning and critical findings" "with evidence=$($evJson.Count)"
+        $sarifFile = Get-ChildItem $outputDir -Filter "*.sarif" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        $sarifScan = if ($sarifFile) { [System.IO.File]::ReadAllText($sarifFile.FullName) | ConvertFrom-Json } else { $null }
+        $sarifResults = if ($sarifScan) { @($sarifScan.runs[0].results) } else { @() }
+        Assert-True ($sarifResults.Count -gt 0 -and @($sarifResults | Where-Object { $_.properties.findingId -notmatch '^[0-9a-f]{8}([0-9a-f]{4})?$' }).Count -eq 0) "Every SARIF result carries properties.findingId" "results=$($sarifResults.Count)"
+        $sarifIds = @($sarifResults | ForEach-Object { $_.properties.findingId }) | Sort-Object
+        $jsonIds = @($findings | ForEach-Object { $_.FindingId }) | Sort-Object
+        Assert-True (($sarifIds -join ',') -eq ($jsonIds -join ',')) "SARIF finding IDs match the JSON finding IDs"
+        Assert-True (@($sarifResults | Where-Object { $_.properties.evidence }).Count -ge 1) "SARIF results carry properties.evidence when a finding has it"
+        $sarifRaw = if ($sarifFile) { [System.IO.File]::ReadAllText($sarifFile.FullName) } else { "" }
+        $identityLeaks = @()
+        foreach ($identity in @($env:USERNAME, $env:COMPUTERNAME) | Where-Object { $_ -and $_.Length -ge 4 }) {
+            $needle = [regex]::Escape($identity)
+            if ($jsonRaw -match "(?i)(\\\\|\\|/)$needle(\\|/|""|\b)" -or $sarifRaw -match "(?i)(\\\\|\\|/)$needle(\\|/|""|\b)" -or $jsonRaw -match "(?i)""(UserName|ComputerName)"":\s*""[^""]*$needle") { $identityLeaks += "identity" }
+        }
+        Assert-True ($identityLeaks.Count -eq 0) "The redacted JSON and SARIF exports contain no real user or computer name"
 
         Write-TestHeader "Finding Map (scan)"
         $mapFiles = @(Get-ChildItem $outputDir -Filter "*_findings.map.json" -ErrorAction SilentlyContinue)

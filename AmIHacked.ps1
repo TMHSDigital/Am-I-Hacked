@@ -556,11 +556,14 @@ if ($ExportJson) {
     # Dates as ISO 8601 strings and UTF-8 without BOM, so the file is the same on PowerShell 5.1 and 7
     $exportCounts = Get-SeverityCounts $script:Findings
     $jsonExport = ConvertTo-ExportValue ([ordered]@{
-        SchemaVersion = 2
+        SchemaVersion = 3
         Version     = $script:Version
         Verdict     = (Get-ScanVerdict -Critical $exportCounts.Critical -Warning $exportCounts.Warning -CheckErrorCount $script:CheckErrors.Count).Verdict
         SystemInfo  = $script:SystemInfo
-        Findings    = @($script:Findings)
+        Findings    = @($script:Findings | ForEach-Object {
+            # Response is added by a later step; export it as null when a finding has none
+            if ($_.PSObject.Properties['Response']) { $_ } else { $_ | Add-Member -NotePropertyName Response -NotePropertyValue $null -PassThru -Force }
+        })
         CheckErrors = @($script:CheckErrors)
         SuppressedFindings = @($script:SuppressedFindings)
         Resolved    = if ($scanChanges) { @($scanChanges.Resolved) } else { $null }

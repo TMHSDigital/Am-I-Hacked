@@ -1089,6 +1089,8 @@ function ConvertTo-SarifLog {
                 remediation = $f.Remediation
             }
         }
+        if ($f.FindingId) { $result.properties.findingId = [string]$f.FindingId }
+        if ($f.PSObject.Properties['Evidence'] -and $f.Evidence) { $result.properties.evidence = $f.Evidence }
 
         $path = $null
         if ($f.Details -and -not ($f.Details -is [System.Collections.IList])) {
