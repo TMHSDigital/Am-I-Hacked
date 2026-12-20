@@ -1098,6 +1098,140 @@ try {
     $profHits = @($script:Findings | Where-Object { $_.RuleId -eq "AIH-DE-PS-PROFILE" -and "$($_.Key)" -like "$profDir*" })
     Assert-True ($profHits.Count -eq 1 -and $profHits[0].Key -eq $badProfile) "An injected download cradle in a profile is reported; a prompt-tool init line is not" (($profHits | ForEach-Object Key) -join ", ")
 
+    Write-TestHeader "AMSI And ETW Tampering"
+    $amsiProvidersKey = "HKLM:\SOFTWARE\Microsoft\AMSI\Providers"
+    $autologgerKey = "HKLM:\SYSTEM\CurrentControlSet\Control\WMI\Autologger"
+    function Get-ChildItem {
+        [CmdletBinding()] param([Parameter(Position = 0)][string[]]$Path, [string[]]$LiteralPath, [string]$Filter, [switch]$Directory, [switch]$File, [switch]$Recurse, [switch]$Force)
+        if ("$Path" -eq $amsiProvidersKey) { return $script:MockAmsiProviders }
+        Microsoft.PowerShell.Management\Get-ChildItem @PSBoundParameters
+    }
+    function Get-ItemProperty {
+        [CmdletBinding()] param([Parameter(Position = 0)][string[]]$Path, [Parameter(Position = 1)][string[]]$Name)
+        $mockKey = "$Path|$Name"
+        if ($script:MockRegistry.ContainsKey($mockKey)) {
+            if ($null -ne $script:MockRegistry[$mockKey]) { [PSCustomObject]@{ "$Name" = $script:MockRegistry[$mockKey] } }
+            return
+        }
+        Microsoft.PowerShell.Management\Get-ItemProperty @PSBoundParameters
+    }
+    function Get-FileSignature { param([string]$FilePath) [PSCustomObject]@{ Status = $(if ($FilePath -like "*\amsi.dll") { $script:MockAmsiSignature } else { "Valid" }) } }
+    $amsiEtwRules = @("AIH-DE-AMSI-NO-PROVIDERS", "AIH-DE-AMSI-DISABLED", "AIH-DE-AMSI-DLL-SIGNATURE", "AIH-DE-ETW-SECURITY-AUTOLOGGER", "AIH-DE-ETW-AUTOLOGGER")
+    $amsiEtwRun = {
+        param([object[]]$Providers, $AmsiEnable, [int]$SecurityStart, [int]$SystemStart, [string]$AmsiSignature)
+        $script:MockAmsiProviders = $Providers
+        $script:MockAmsiSignature = $AmsiSignature
+        $script:MockRegistry = @{
+            "HKLM:\SOFTWARE\Microsoft\Windows Script\Settings|AmsiEnable" = $AmsiEnable
+            "$autologgerKey\EventLog-Security|Start"                     = $SecurityStart
+            "$autologgerKey\EventLog-Application|Start"                  = 1
+            "$autologgerKey\EventLog-System|Start"                       = $SystemStart
+        }
+        $script:Findings = [System.Collections.ArrayList]::new()
+        Invoke-DefenseEvasionChecks *> $null
+        @($script:Findings | Where-Object { $_.RuleId -in $amsiEtwRules } | ForEach-Object { "$($_.RuleId)|$($_.Key)|$($_.Severity)" } | Sort-Object)
+    }
+    $tampered = & $amsiEtwRun -Providers @() -AmsiEnable 0 -SecurityStart 0 -SystemStart 0 -AmsiSignature "HashMismatch"
+    $tamperedExpected = @("AIH-DE-AMSI-DISABLED||CRITICAL", "AIH-DE-AMSI-DLL-SIGNATURE||CRITICAL", "AIH-DE-AMSI-NO-PROVIDERS||CRITICAL", "AIH-DE-ETW-AUTOLOGGER|EventLog-System|WARNING", "AIH-DE-ETW-SECURITY-AUTOLOGGER||CRITICAL") | Sort-Object
+    Assert-True (($tampered -join ",") -eq ($tamperedExpected -join ",")) "No AMSI providers, AmsiEnable=0, an unsigned amsi.dll and disabled Security and System ETW autologgers are each reported once" ($tampered -join ", ")
+    $clean = & $amsiEtwRun -Providers @([PSCustomObject]@{ PSChildName = "{2781761E-28E0-4109-99FE-B9D127C57AFE}" }) -AmsiEnable $null -SecurityStart 1 -SystemStart 1 -AmsiSignature "Valid"
+    Assert-True ($clean.Count -eq 0) "A registered AMSI provider, no AmsiEnable value, a signed amsi.dll and running autologgers raise none of these findings" ($clean -join ", ")
+
+    Write-TestHeader "Unknown Root CA"
+    $machineRootStore = New-Object System.Security.Cryptography.X509Certificates.X509Store("Root", "LocalMachine")
+    $machineRootStore.Open("ReadOnly")
+    $machineRoots = @($machineRootStore.Certificates | ForEach-Object Thumbprint | Sort-Object -Unique)
+    $machineRootStore.Close()
+    if ($machineRoots.Count -ge 3) {
+        # The machine's own roots, with one treated as unknown and one as deployed by policy
+        $unknownRoot = $machineRoots[0]; $policyRoot = $machineRoots[1]
+        $knownRoots = @{}
+        foreach ($t in $machineRoots) { if ($t -notin @($unknownRoot, $policyRoot)) { $knownRoots[$t] = "Store" } }
+        $script:MockTrustedRoots = [PSCustomObject]@{ Thumbprints = $knownRoots; PolicyThumbprints = @{ $policyRoot = "GroupPolicy" }; FromCtl = $true; CtlProblem = $null }
+        function Get-TrustedRootThumbprints { $script:MockTrustedRoots }
+        $script:Findings = [System.Collections.ArrayList]::new()
+        Invoke-DefenseEvasionChecks *> $null
+        $rootHits = @($script:Findings | Where-Object { $_.RuleId -in @("AIH-DE-UNKNOWN-ROOT-CA", "AIH-DE-POLICY-ROOT-CA") } | ForEach-Object { "$($_.RuleId)=$($_.Key)" } | Sort-Object)
+        $rootExpected = @("AIH-DE-POLICY-ROOT-CA=$policyRoot", "AIH-DE-UNKNOWN-ROOT-CA=$unknownRoot") | Sort-Object
+        Assert-True (($rootHits -join ",") -eq ($rootExpected -join ",")) "A machine root that is not on the trusted list is reported as unknown, a policy root as deployed by policy, and known roots not at all" ($rootHits -join ", ")
+    } else {
+        Write-Host "  [SKIP] Fewer than three machine root certificates" -ForegroundColor Yellow
+    }
+
+    Write-TestHeader "WMI Persistence"
+    function Get-CimInstance {
+        [CmdletBinding()] param([Parameter(Position = 0)][string]$ClassName, [string]$Namespace)
+        if ($Namespace -eq "root" -and $ClassName -eq "__Namespace") { return @("subscription", "cimv2", "default", "EvilNs") | ForEach-Object { [PSCustomObject]@{ Name = $_ } } }
+        if ($Namespace -ne "root\subscription") { return }
+        switch ($ClassName) {
+            "__FilterToConsumerBinding" {
+                [PSCustomObject]@{ Filter = '__EventFilter.Name="SCM Event Log Filter"'; Consumer = 'NTEventLogEventConsumer.Name="SCM Event Log Consumer"' }
+                [PSCustomObject]@{ Filter = '__EventFilter.Name="Evil Filter"'; Consumer = 'CommandLineEventConsumer.Name="EvilCmd"' }
+            }
+            "CommandLineEventConsumer" { [PSCustomObject]@{ Name = "EvilCmd"; CommandLineTemplate = "powershell.exe -enc AAAA" } }
+            "ActiveScriptEventConsumer" { [PSCustomObject]@{ Name = "EvilScript"; ScriptingEngine = "VBScript" } }
+        }
+    }
+    $script:Findings = [System.Collections.ArrayList]::new()
+    $script:CheckErrors = [System.Collections.ArrayList]::new()
+    Test-WmiPersistence *> $null
+    $wmiHits = @($script:Findings | Where-Object { $_.RuleId -like "AIH-FS-WMI-*" } | ForEach-Object { "$($_.RuleId)=$($_.Key)=$($_.Severity)" } | Sort-Object)
+    $wmiExpected = @(
+        'AIH-FS-WMI-BINDING=root\subscription|__EventFilter.Name="Evil Filter"|CommandLineEventConsumer.Name="EvilCmd"=CRITICAL',
+        'AIH-FS-WMI-COMMANDLINE-CONSUMER=root\subscription|EvilCmd=CRITICAL',
+        'AIH-FS-WMI-NAMESPACE=root\EvilNs=WARNING',
+        'AIH-FS-WMI-SCRIPT-CONSUMER=root\subscription|EvilScript=CRITICAL'
+    ) | Sort-Object
+    Assert-True (($wmiHits -join ",") -eq ($wmiExpected -join ",") -and $script:CheckErrors.Count -eq 0) "WMI command-line and script consumers, a non-default binding and a non-standard namespace are reported; the default SCM binding is not" ($wmiHits -join ", ")
+    function Get-CimInstance { [CmdletBinding()] param([Parameter(Position = 0)][string]$ClassName, [string]$Namespace) throw [System.UnauthorizedAccessException]::new("Access denied") }
+    $script:Findings = [System.Collections.ArrayList]::new()
+    $script:CheckErrors = [System.Collections.ArrayList]::new()
+    Test-WmiPersistence *> $null
+    $wmiErrors = @($script:CheckErrors | ForEach-Object { "$($_.Check): $($_.Reason)" })
+    Assert-True ($wmiErrors.Count -eq 3 -and @($wmiErrors | Where-Object { $_ -like "*access denied*" }).Count -eq 3 -and @($script:Findings | Where-Object { $_.RuleId -like "AIH-FS-WMI-*" }).Count -eq 0) "Denied WMI queries are recorded as checks that could not run, not as a clean result" ($wmiErrors -join " | ")
+
+    Write-TestHeader "Hidden And Ghost Scheduled Tasks"
+    $taskTree = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache\Tree"
+    # TaskCache\Tree: \Visible and \Hidden have an SD, \Ghost has none, \Folder is a folder holding \Folder\Deep
+    $script:MockTaskTree = @{ $taskTree = @("Visible", "Hidden", "Ghost", "Folder"); "mock:\Tree\Folder" = @("Deep") }
+    $script:MockTaskValues = @{
+        "mock:\Tree\Visible"     = @{ Id = "{11111111-0000-0000-0000-000000000001}"; SD = [byte[]](1, 0) }
+        "mock:\Tree\Hidden"      = @{ Id = "{11111111-0000-0000-0000-000000000002}"; SD = [byte[]](1, 0) }
+        "mock:\Tree\Ghost"       = @{ Id = "{11111111-0000-0000-0000-000000000003}" }
+        "mock:\Tree\Folder"      = @{}
+        "mock:\Tree\Folder\Deep" = @{ Id = "{11111111-0000-0000-0000-000000000004}"; SD = [byte[]](1, 0) }
+    }
+    function Test-Path {
+        [CmdletBinding()] param([Parameter(Position = 0)][string[]]$Path, [string[]]$LiteralPath, $PathType)
+        if ("$Path" -eq $taskTree) { return $true }
+        Microsoft.PowerShell.Management\Test-Path @PSBoundParameters
+    }
+    function Get-ChildItem {
+        [CmdletBinding()] param([Parameter(Position = 0)][string[]]$Path)
+        foreach ($childName in @($script:MockTaskTree["$Path"])) {
+            if (-not $childName) { continue }
+            [PSCustomObject]@{ PSChildName = $childName; PSPath = $(if ("$Path" -eq $taskTree) { "mock:\Tree\$childName" } else { "$Path\$childName" }) }
+        }
+    }
+    function Get-ItemProperty {
+        [CmdletBinding()] param([Parameter(Position = 0)][string[]]$Path, [string[]]$Name)
+        $values = $script:MockTaskValues["$Path"]
+        if ($values -and $values.ContainsKey("$Name")) { [PSCustomObject]@{ "$Name" = $values["$Name"] } }
+    }
+    function Get-ScheduledTask { [CmdletBinding()] param() [PSCustomObject]@{ TaskPath = "\"; TaskName = "VISIBLE" } }
+    $script:Findings = [System.Collections.ArrayList]::new()
+    $script:CheckErrors = [System.Collections.ArrayList]::new()
+    Test-GhostScheduledTask *> $null
+    $taskHits = @($script:Findings | ForEach-Object { "$($_.RuleId)=$($_.Key)=$($_.Severity)" } | Sort-Object)
+    $taskExpected = @("AIH-FS-GHOST-TASK=\Ghost=CRITICAL", "AIH-FS-HIDDEN-TASK=\Folder\Deep=WARNING", "AIH-FS-HIDDEN-TASK=\Ghost=WARNING", "AIH-FS-HIDDEN-TASK=\Hidden=WARNING") | Sort-Object
+    Assert-True (($taskHits -join ",") -eq ($taskExpected -join ",") -and $script:CheckErrors.Count -eq 0) "A registry task without an SD is a ghost task, tasks Get-ScheduledTask does not return are hidden (in subfolders too), a visible task is neither" ($taskHits -join ", ")
+    function Get-ScheduledTask { [CmdletBinding()] param() throw "Access is denied." }
+    $script:Findings = [System.Collections.ArrayList]::new()
+    $script:CheckErrors = [System.Collections.ArrayList]::new()
+    Test-GhostScheduledTask *> $null
+    $taskHits = @($script:Findings | ForEach-Object { "$($_.RuleId)=$($_.Key)" })
+    Assert-True (($taskHits -join ",") -eq "AIH-FS-GHOST-TASK=\Ghost" -and @($script:CheckErrors | Where-Object { $_.Check -eq "Hidden scheduled tasks" }).Count -eq 1) "When Get-ScheduledTask fails, ghost tasks are still reported and the hidden-task check is recorded as not run" ("$($taskHits -join ', '); errors: $(@($script:CheckErrors | ForEach-Object Check) -join ', ')")
+
     Write-TestHeader "Known Updater Tasks"
     $script:MockTasks = @(
         [PSCustomObject]@{ TaskName = "discord"; TaskPath = "\"; State = "Ready"; Principal = [PSCustomObject]@{ UserId = "u" }; Actions = @([PSCustomObject]@{ Execute = "C:\Users\u\AppData\Local\Discord\Update.exe"; Arguments = "--processStart Discord.exe" }) }
