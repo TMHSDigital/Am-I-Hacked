@@ -1,4 +1,4 @@
-﻿{
+{
   "ProcessWhitelist": [
     "svchost", "csrss", "wininit", "services", "lsass", "smss",
     "winlogon", "dwm", "taskhostw", "explorer", "runtimebroker",

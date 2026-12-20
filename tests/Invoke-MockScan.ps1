@@ -939,6 +939,26 @@ try {
         Invoke-EvidencePass -Findings $shared -TimeoutSeconds 30
         Assert-True ($script:EvCalls -eq 1 -and @($shared | Where-Object { $_.Evidence.Path }).Count -eq 3000) "3,000 findings for one path collect its evidence once" "calls=$($script:EvCalls)"
 
+        # Process evidence must belong to the process the finding was about (PID reuse)
+        $script:Config = Get-DefaultConfig
+        function Get-CimInstance { param($ClassName, $Filter, $OperationTimeoutSec, $ErrorAction)
+            [PSCustomObject]@{ ProcessId = 4242; ParentProcessId = 0; Name = "notes.exe"; ExecutablePath = "C:\Apps\Notes\notes.exe"; CommandLine = "notes.exe"; CreationDate = [datetime]"2026-01-02T03:04:05Z" }
+        }
+        function Invoke-CimMethod { param($InputObject, $MethodName, $ErrorAction) [PSCustomObject]@{ User = "analyst"; Domain = "DESKTOP-X" } }
+        function Get-FileEvidence { param([string]$Path) [ordered]@{ Path = $Path } }
+        $script:EvidenceCache = @{}; $script:FindingTargets = @{}
+        $pm = Get-ProcessEvidence -ProcessId 4242 -ExpectedPath "C:\Other\other.exe"
+        Assert-True ($pm.Error -eq "Process no longer running (PID reused)" -and -not $pm.Contains('Name')) "Process evidence for a reused PID (different path) is an error, not another process's data" "got: $($pm | ConvertTo-Json -Compress)"
+        $pk = Get-ProcessEvidence -ProcessId 4242 -ExpectedPath "c:\apps\notes\NOTES.exe"
+        Assert-True ($pk.Name -eq "notes.exe" -and $pk.File.Path -eq "C:\Apps\Notes\notes.exe" -and -not $pk.Contains('Error')) "Process evidence with a matching path (case-insensitive) is collected"
+        $pf = [PSCustomObject]@{ FindingId = "ev000010"; RuleId = "AIH-PROC-ATTACK-TOOL"; Severity = "CRITICAL" }
+        $script:FindingTargets["ev000010"] = @{ ProcessId = 4242; Path = "C:\Other\other.exe" }
+        Invoke-EvidencePass -Findings @($pf) -TimeoutSeconds 30
+        Assert-True ($pf.Evidence.Error -match "PID reused") "The evidence pass passes the finding's path, so a reused PID is reported"
+        function Get-CimInstance { param($ClassName, $Filter, $OperationTimeoutSec, $ErrorAction) $null }
+        $pg = Get-ProcessEvidence -ProcessId 4242 -ExpectedPath "C:\Apps\Notes\notes.exe"
+        Assert-True ($pg.Error -eq "Process no longer running") "Process evidence for a PID that no longer exists is an error"
+
         # INFO findings and rules without an evidence kind get none
         $script:FindingTargets = @{}
         $info = New-EvFinding -Id "ev000003" -Path "C:\Temp\i.exe"; $info.Severity = "INFO"

@@ -60,10 +60,14 @@ function Get-FileEvidence {
 }
 
 function Get-ProcessEvidence {
-    param([Parameter(Mandatory)][int]$ProcessId)
+    param([Parameter(Mandatory)][int]$ProcessId, [string]$ExpectedPath)
     $timeout = if ($script:Config -and $script:Config.CimTimeoutSeconds) { [int]$script:Config.CimTimeoutSeconds } else { 60 }
     $proc = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $ProcessId" -OperationTimeoutSec $timeout -ErrorAction Stop
     if (-not $proc) { return [ordered]@{ ProcessId = $ProcessId; Error = "Process no longer running" } }
+    # The pass runs after the modules: a reused PID must not give a different process's evidence
+    if ($ExpectedPath -and -not [string]::Equals("$($proc.ExecutablePath)", $ExpectedPath, [StringComparison]::OrdinalIgnoreCase)) {
+        return [ordered]@{ ProcessId = $ProcessId; Error = "Process no longer running (PID reused)" }
+    }
     $parent = $null
     if ($proc.ParentProcessId) {
         $parent = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $($proc.ParentProcessId)" -OperationTimeoutSec $timeout -ErrorAction SilentlyContinue
@@ -219,7 +223,8 @@ function Get-EvidenceRequest {
         'process' {
             if (-not $t.ProcessId) { return $null }
             $procId = [int]$t.ProcessId
-            return @{ Key = "process:$procId"; Collect = { Get-ProcessEvidence -ProcessId $procId }.GetNewClosure() }
+            $procPath = if ($t.Path) { [string]$t.Path } else { "" }
+            return @{ Key = "process:${procId}:" + $procPath.ToLowerInvariant(); Collect = { Get-ProcessEvidence -ProcessId $procId -ExpectedPath $procPath }.GetNewClosure() }
         }
         'service' {
             if (-not $t.Name) { return $null }

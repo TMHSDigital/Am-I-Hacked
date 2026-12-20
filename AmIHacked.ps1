@@ -496,7 +496,7 @@ if (-not $NoEvidence) {
     try {
         Invoke-EvidencePass -Findings @($script:Findings) -TimeoutSeconds ([int]$script:Config.EvidenceTimeoutSeconds)
     } catch {
-        Write-Verbose "Evidence pass stopped: $_"
+        Write-Status "Evidence pass stopped early: $($_.Exception.Message)" -Color Yellow
     }
 }
 
