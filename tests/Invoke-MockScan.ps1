@@ -104,6 +104,7 @@ try {
 
     . "$repoRoot\lib\Helpers.ps1"
     . "$repoRoot\lib\Response.ps1"
+    . "$repoRoot\lib\Evidence.ps1"
     . "$repoRoot\lib\ReportGenerator.ps1"
     # Helpers used by only one module live in that module file: load every module for the unit tests
     foreach ($moduleFile in Get-ChildItem "$repoRoot\modules" -Filter "Check-*.ps1") { . $moduleFile.FullName }
@@ -874,6 +875,83 @@ try {
     Assert-True ($spotBad.Count -eq 0) "Spot-checked rules map to the evidence kind and response the design names" "wrong: $($spotBad -join ', ')"
     $custom = Get-ResponseRule -RuleId "CUSTOM-MYMODULE-ODD-THING"
     Assert-True ($custom.Evidence -eq "none" -and $custom.Response -eq "None") "A CUSTOM-* rule ID has no evidence and no response"
+
+    Write-TestHeader "Light Evidence"
+    $evFile = Join-Path $testTempDir "quarterly_report_draft.txt"
+    Set-Content -LiteralPath $evFile -Value "quarterly report draft" -Encoding ASCII
+    $expectedHash = (Get-FileHash -LiteralPath $evFile -Algorithm SHA256).Hash
+    $expectedSize = (Get-Item -LiteralPath $evFile).Length
+    function Get-Content { param([string]$LiteralPath, [string]$Stream, $ErrorAction)
+        if ($Stream -eq 'Zone.Identifier') { return @('[ZoneTransfer]', 'ZoneId=3', 'HostUrl=https://example.test/report.pdf') }
+        Microsoft.PowerShell.Management\Get-Content -LiteralPath $LiteralPath
+    }
+    $fe = Get-FileEvidence -Path $evFile
+    Assert-True ($fe.Sha256 -eq $expectedHash -and $fe.Size -eq $expectedSize) "Get-FileEvidence returns the real SHA-256 and size" "hash=$($fe.Sha256) size=$($fe.Size)"
+    Assert-True ($fe.DownloadedFrom -eq "https://example.test/report.pdf") "Get-FileEvidence reads HostUrl from the Zone.Identifier stream" "got: $($fe.DownloadedFrom)"
+    Assert-True ($fe.Modified -match '^\d{4}-\d{2}-\d{2}T' -and $fe.Created -match '^\d{4}-\d{2}-\d{2}T') "File evidence dates are ISO 8601"
+    Remove-Item Function:\Get-Content
+    $feMissing = Get-FileEvidence -Path (Join-Path $testTempDir "no_such_file.bin")
+    Assert-True ($feMissing.Error -eq "File not found") "Get-FileEvidence on a missing file reports an error instead of throwing"
+    Remove-Item -LiteralPath $evFile -Force -ErrorAction SilentlyContinue
+
+    $savedEv = @{ Findings = $script:Findings; Targets = $script:FindingTargets; Cache = $script:EvidenceCache; CheckErrors = $script:CheckErrors; Mode = $script:RedactMode; Map = $script:RedactMap; Config = $script:Config }
+    try {
+        $script:Config = Get-DefaultConfig
+        function New-EvFinding { param([string]$Id, [string]$Path)
+            $f = [PSCustomObject]@{ FindingId = $Id; RuleId = "AIH-FS-TEMP-FILE"; Severity = "WARNING" }
+            $script:FindingTargets[$Id] = @{ Path = $Path }
+            return $f
+        }
+        # Redaction, including the 8.3 profile form
+        $script:RedactMode = $true
+        $script:RedactMap = [ordered]@{ "C:\Users\alice" = "C:\Users\REDACTED-USER"; "C:\Users\ALICE~1" = "C:\Users\REDACTED-USER"; "alice" = "REDACTED-USER"; "ALICE~1" = "REDACTED-USER"; "DESKTOP-X" = "REDACTED-PC" }
+        $script:EvidenceCache = @{}; $script:FindingTargets = @{}
+        function Get-FileEvidence { param([string]$Path) [ordered]@{ Path = $Path; Owner = "DESKTOP-X\alice"; Sha256 = "AB" } }
+        $f1 = New-EvFinding -Id "ev000001" -Path "C:\Users\ALICE~1\x.exe"
+        Invoke-EvidencePass -Findings @($f1) -TimeoutSeconds 30
+        $evJson = $f1.Evidence | ConvertTo-Json -Depth 6
+        Assert-True ($f1.Evidence -and $evJson -notmatch 'alice' -and $evJson -notmatch 'ALICE~1' -and $evJson -notmatch 'DESKTOP-X') "Stored evidence is redacted, 8.3 profile path included" $evJson
+        $script:RedactMode = $false
+
+        # An evidence function that throws becomes Evidence.Error, not a check error
+        $script:EvidenceCache = @{}; $script:FindingTargets = @{}
+        $script:CheckErrors = [System.Collections.ArrayList]::new()
+        function Get-FileEvidence { param([string]$Path) throw "mock failure for evidence" }
+        $f2 = New-EvFinding -Id "ev000002" -Path "C:\Temp\boom.exe"
+        Invoke-EvidencePass -Findings @($f2) -TimeoutSeconds 30
+        Assert-True ($f2.Evidence.Error -match "mock failure" -and $script:CheckErrors.Count -eq 0) "A throwing evidence function gives Evidence.Error and no check error" "errors=$($script:CheckErrors.Count)"
+
+        # Time budget: 3000 distinct paths at 10 ms each, 2 s budget
+        $script:EvidenceCache = @{}; $script:FindingTargets = @{}
+        function Get-FileEvidence { param([string]$Path) Start-Sleep -Milliseconds 10; [ordered]@{ Path = $Path } }
+        $many = @(1..3000 | ForEach-Object { New-EvFinding -Id ("evm{0:D5}" -f $_) -Path "C:\Temp\f$_.exe" })
+        $clock = [System.Diagnostics.Stopwatch]::StartNew()
+        Invoke-EvidencePass -Findings $many -TimeoutSeconds 2
+        $clock.Stop()
+        $skipped = @($many | Where-Object { $_.Evidence.Skipped -eq "time budget" }).Count
+        $done = @($many | Where-Object { $_.Evidence.Path }).Count
+        Assert-True ($clock.Elapsed.TotalSeconds -lt 5 -and $skipped -ge 1 -and $done -ge 1) "The evidence pass stops at its time budget and marks the rest skipped" "elapsed=$([int]$clock.Elapsed.TotalSeconds)s skipped=$skipped done=$done"
+
+        # One shared path: one call
+        $script:EvidenceCache = @{}; $script:FindingTargets = @{}; $script:EvCalls = 0
+        function Get-FileEvidence { param([string]$Path) $script:EvCalls++; [ordered]@{ Path = $Path } }
+        $shared = @(1..3000 | ForEach-Object { New-EvFinding -Id ("evs{0:D5}" -f $_) -Path "C:\Temp\same.exe" })
+        Invoke-EvidencePass -Findings $shared -TimeoutSeconds 30
+        Assert-True ($script:EvCalls -eq 1 -and @($shared | Where-Object { $_.Evidence.Path }).Count -eq 3000) "3,000 findings for one path collect its evidence once" "calls=$($script:EvCalls)"
+
+        # INFO findings and rules without an evidence kind get none
+        $script:FindingTargets = @{}
+        $info = New-EvFinding -Id "ev000003" -Path "C:\Temp\i.exe"; $info.Severity = "INFO"
+        $noKind = New-EvFinding -Id "ev000004" -Path "C:\Temp\n.exe"; $noKind.RuleId = "AIH-GEN-NOT-ADMIN"
+        Invoke-EvidencePass -Findings @($info, $noKind) -TimeoutSeconds 30
+        Assert-True (-not $info.PSObject.Properties['Evidence'] -and -not $noKind.PSObject.Properties['Evidence']) "INFO findings and rules without an evidence kind get no Evidence"
+    } finally {
+        $script:Findings = $savedEv.Findings; $script:FindingTargets = $savedEv.Targets; $script:EvidenceCache = $savedEv.Cache
+        $script:CheckErrors = $savedEv.CheckErrors; $script:RedactMode = $savedEv.Mode; $script:RedactMap = $savedEv.Map
+        $script:Config = $savedEv.Config
+    }
+    Assert-True ((Get-DefaultConfig).EvidenceTimeoutSeconds -eq 30) "EvidenceTimeoutSeconds defaults to 30"
+    Assert-True ((Get-Content "$repoRoot\config\config.example.json" -Raw | ConvertFrom-Json).EvidenceTimeoutSeconds -eq 30) "config.example.json lists EvidenceTimeoutSeconds"
 
     Assert-True ((Get-FallbackRuleId -Category "My Module" -Title "Odd Thing: x (3)") -eq "CUSTOM-MYMODULE-ODD-THING" -and (Get-FallbackRuleId -Category "X" -Title "!!!") -eq "CUSTOM-X-FINDING") "Findings without -RuleId get a CUSTOM-<CATEGORY>-<TITLE> ID"
 
@@ -1824,6 +1902,16 @@ try {
 
         $placeholderFindings = @($findings | Where-Object { $_.Title -match '^Defender Exclusion \(\w+\): N/A:' })
         Assert-True ($placeholderFindings.Count -eq 0) "No Defender Exclusion finding from the non-admin placeholder" "$($placeholderFindings.Count) found"
+
+        Write-TestHeader "Light Evidence (scan)"
+        $evTemp = @($findings | Where-Object { $_.Title -eq "Suspicious File in Temp: invoice.pdf.exe" } | Select-Object -First 1)
+        Assert-True ($evTemp.Count -eq 1 -and $evTemp[0].Evidence.Sha256 -match '^[0-9A-F]{64}$') "A temp-file finding from a real scan carries file evidence with a SHA-256" "evidence: $($evTemp[0].Evidence | ConvertTo-Json -Compress -Depth 4)"
+        $noEvDir = Join-Path $testTempDir "reports_noevidence"
+        New-Item -ItemType Directory -Path $noEvDir -Force | Out-Null
+        & "$repoRoot\AmIHacked.ps1" -ConfigPath $testConfigPath -AllowWritableToolFolder -OutputPath $noEvDir -Offline -CIMode -ExportJson -NoEvidence -Modules FileSystem -SkipModules Baseline *>&1 | Out-Null
+        $noEvJson = Get-ChildItem $noEvDir -Filter "AmIHacked_*.json" -ErrorAction SilentlyContinue | Where-Object { $_.Name -notlike "*.map.json" } | Select-Object -First 1
+        $noEvFindings = if ($noEvJson) { @((Get-Content $noEvJson.FullName -Raw | ConvertFrom-Json).Findings) } else { @() }
+        Assert-True ($noEvFindings.Count -gt 0 -and @($noEvFindings | Where-Object { $_.PSObject.Properties['Evidence'] }).Count -eq 0) "-NoEvidence leaves every finding without Evidence" "findings=$($noEvFindings.Count)"
 
         Write-TestHeader "Finding Map (scan)"
         $mapFiles = @(Get-ChildItem $outputDir -Filter "*_findings.map.json" -ErrorAction SilentlyContinue)

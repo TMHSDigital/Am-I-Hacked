@@ -39,6 +39,9 @@
     Refused when the same scan found CRITICAL findings, unless -Force is given.
 .PARAMETER Force
     With -CreateBaseline: create the baseline even though the scan found CRITICAL findings.
+.PARAMETER NoEvidence
+    Skip the evidence pass (hash, signature, owner, download origin, process and object details added to WARNING and
+    CRITICAL findings). The pass is bounded by EvidenceTimeoutSeconds in the config (default 30).
 .PARAMETER ExportJson
     Emit findings as a JSON file alongside the HTML report.
 .PARAMETER ExportSarif
@@ -84,7 +87,8 @@ param(
     [switch]$VerboseOutput,
     [switch]$Redact,
     [switch]$CIMode,
-    [switch]$AllowWritableToolFolder
+    [switch]$AllowWritableToolFolder,
+    [switch]$NoEvidence
 )
 
 # ── PSScriptRoot fallback (empty when invoked via powershell.exe -File) ────
@@ -211,6 +215,7 @@ if ($runningElevated) {
 
 . (Join-Path $PSScriptRoot "lib\Helpers.ps1")
 . (Join-Path $PSScriptRoot "lib\Response.ps1")
+. (Join-Path $PSScriptRoot "lib\Evidence.ps1")
 
 # ── 32-bit host on 64-bit Windows: relaunch, or every System32/registry check sees the WOW64 view ──
 
@@ -482,6 +487,16 @@ if ($CompareTo) {
         Write-Status "Since the previous scan: $($scanChanges.New) new, $($scanChanges.Unchanged) unchanged, $(@($scanChanges.Resolved).Count) resolved." -Color Cyan
     } catch {
         Add-CheckError -Module "General" -Check "Compare with previous scan" -Reason "Could not read '$CompareTo': $_"
+    }
+}
+
+# ── Light evidence (-NoEvidence skips it) ────────────────────────────────────
+
+if (-not $NoEvidence) {
+    try {
+        Invoke-EvidencePass -Findings @($script:Findings) -TimeoutSeconds ([int]$script:Config.EvidenceTimeoutSeconds)
+    } catch {
+        Write-Verbose "Evidence pass stopped: $_"
     }
 }
 

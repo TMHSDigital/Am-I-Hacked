@@ -81,6 +81,7 @@ function Invoke-ProcessesChecks {
                     -Title "Unsigned/Invalid Process: $($proc.Name)" `
                     -Description "Process '$($proc.Name)' (PID: $($proc.ProcessId)) is running from '$procPath' but its digital signature is: $($sig.Status).$(if ($versionInfo -and $versionInfo.CompanyName) { " Company: $($versionInfo.CompanyName)." })$(if ($severity -eq 'CRITICAL' -and $versionInfo -and (Test-IsTrustedCompany $versionInfo.CompanyName)) { ' UNSIGNED but claims trusted company — possible impersonation.' })" `
                     -Remediation "Investigate this process. Check if it's legitimate software that isn't signed, or potentially malicious. Use 'Get-Process -Id $($proc.ProcessId) | Format-List *' for details." `
+                    -Target @{ ProcessId = [int]$proc.ProcessId; Path = "$procPath" } `
                     -Details @{
                         PID = $proc.ProcessId
                         Path = $procPath
@@ -133,6 +134,7 @@ function Invoke-ProcessesChecks {
                         -Title "Suspicious Process Chain: $($parentProc.Name) → $($proc.Name)" `
                         -Description "Detected '$($parentProc.Name)' (PID: $parentPid) spawning '$($proc.Name)' (PID: $($proc.ProcessId)). This is a common technique used by macro-based malware and document exploits." `
                         -Remediation "This is a strong indicator of compromise. Immediately investigate: 1) Check if you opened a suspicious document, 2) Kill the child process, 3) Run a full antivirus scan, 4) Check for persistence mechanisms." `
+                        -Target @{ ProcessId = [int]$proc.ProcessId; Path = "$($proc.ExecutablePath)" } `
                         -Details @{
                             ParentName = $parentProc.Name
                             ParentPID = $parentPid
@@ -191,6 +193,7 @@ function Invoke-ProcessesChecks {
                         -Title $title `
                         -Description "Process '$($proc.Name)' (PID: $($proc.ProcessId)) is executing from a temporary directory: '$($proc.ExecutablePath)'.$(if ($versionInfo -and $versionInfo.CompanyName) { " Company: $($versionInfo.CompanyName)." } else { " Legitimate software rarely runs from temp folders." })" `
                         -Remediation "Investigate this executable. Check its hash on VirusTotal. If you didn't intentionally run it, terminate the process and delete the file." `
+                        -Target @{ ProcessId = [int]$proc.ProcessId; Path = "$($proc.ExecutablePath)" } `
                         -Details @{
                             PID = $proc.ProcessId
                             Path = $proc.ExecutablePath
@@ -292,6 +295,7 @@ function Invoke-ProcessesChecks {
                     -Title "Known Attack Tool Detected: $($proc.Name)" `
                     -Description "Process '$($proc.Name)' (PID: $($proc.ProcessId)) matches a known offensive security/hacking tool. Path: '$($proc.ExecutablePath)'." `
                     -Remediation "Unless you are actively performing authorized security testing, this is a strong indicator of compromise. Terminate the process, preserve the binary for analysis, and investigate how it was deployed." `
+                    -Target @{ ProcessId = [int]$proc.ProcessId; Path = "$($proc.ExecutablePath)" } `
                     -Details @{
                         PID = $proc.ProcessId
                         Path = $proc.ExecutablePath

@@ -1,4 +1,4 @@
-{
+﻿{
   "ProcessWhitelist": [
     "svchost", "csrss", "wininit", "services", "lsass", "smss",
     "winlogon", "dwm", "taskhostw", "explorer", "runtimebroker",
@@ -64,6 +64,7 @@
   "AbuseIPDBMaxChecks": 30,
   "MaxVTLookups": 4,
   "CimTimeoutSeconds": 60,
+  "EvidenceTimeoutSeconds": 30,
   "Suppressions": [],
   "RemoveDefaults": {}
 }

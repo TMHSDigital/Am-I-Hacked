@@ -178,6 +178,7 @@ function Test-TempFile {
                     -Title "Suspicious File in Temp: $($file.Name)" `
                     -Description "Found '$($file.Name)' in '$($file.DirectoryName)'. $(if ($doubleExt) { 'WARNING: Double extension detected!' }) Size: $(Format-ByteSize $file.Length), Modified: $(Format-Timestamp $file.LastWriteTime).$(if ($versionInfo -and $versionInfo.CompanyName) { " Company: $($versionInfo.CompanyName).$(if (-not $hasValidSig -and -not $sigUnknown -and (Test-IsTrustedCompany $versionInfo.CompanyName)) { ' UNSIGNED.' })" })" `
                     -Remediation "Investigate this file. Check its hash on VirusTotal. If you didn't create it, delete it." `
+                    -Target @{ Path = "$($file.FullName)" } `
                     -Details @{
                         Path = $file.FullName
                         Size = Format-ByteSize $file.Length

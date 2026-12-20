@@ -895,6 +895,9 @@ function Get-DefaultConfig {
         # Seconds before a CIM/WMI query gives up (a broken or hung WMI repository otherwise stalls the scan)
         CimTimeoutSeconds = 60
 
+        # Seconds the post-scan evidence pass may run before the remaining findings are marked skipped
+        EvidenceTimeoutSeconds = 30
+
         Suppressions = @()
 
         # Built-in detection rules to drop, per list key, e.g. @{ SuspiciousTempExtensions = @(".ps1") }
