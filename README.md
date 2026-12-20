@@ -1,13 +1,13 @@
 <div align="center">
 
-<img src="assets/wordmark.svg" alt="Am I Hacked? Windows compromise triage in one PowerShell script" width="520">
+<img src="assets/readme/header.svg" alt="Am I Hacked? Windows compromise triage in one PowerShell script, shown in an Administrator Windows PowerShell window." width="100%">
 
 <br>
 
-[![CI](https://img.shields.io/github/actions/workflow/status/TMHSDigital/Am-I-Hacked/ci.yml?branch=main&style=for-the-badge&label=ci&labelColor=0D1117&logo=githubactions&logoColor=E6EDF3)](https://github.com/TMHSDigital/Am-I-Hacked/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/TMHSDigital/Am-I-Hacked?style=for-the-badge&label=release&labelColor=0D1117&color=FF4D4D&logo=github&logoColor=E6EDF3)](https://github.com/TMHSDigital/Am-I-Hacked/releases)
-[![Rules](https://img.shields.io/badge/rules-122-E3B341?style=for-the-badge&labelColor=0D1117)](docs/RULES.md)
-[![MITRE ATT&CK](https://img.shields.io/badge/MITRE%20ATT%26CK-47%20techniques-56D4DD?style=for-the-badge&labelColor=0D1117)](#mitre-attck-coverage)
+[![CI](https://img.shields.io/github/actions/workflow/status/TMHSDigital/Am-I-Hacked/ci.yml?style=for-the-badge&labelColor=151515&branch=main&label=ci&logo=githubactions&logoColor=F2F2F2)](https://github.com/TMHSDigital/Am-I-Hacked/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/TMHSDigital/Am-I-Hacked?style=for-the-badge&labelColor=151515&label=release&color=FF5C69&logo=github&logoColor=F2F2F2)](https://github.com/TMHSDigital/Am-I-Hacked/releases)
+[![Rules](https://img.shields.io/badge/rules-122-F9F1A5?style=for-the-badge&labelColor=151515)](docs/RULES.md)
+[![MITRE ATT&CK](https://img.shields.io/badge/MITRE%20ATT%26CK-47%20techniques-61D6D6?style=for-the-badge&labelColor=151515)](#mitre-attck-coverage)
 
 <img src="assets/badges.svg" alt="Windows 10 and 11 · PowerShell 5.1 and 7 · zero dependencies · no API calls by default · MIT" width="678">
 
@@ -87,7 +87,7 @@ Baselines let the scan report what changed since a known-clean state. New ports,
 
 </details>
 
----
+<p align="center"><img src="assets/readme/divider.svg" alt="" width="100%"></p>
 
 ## Why This Exists
 
@@ -123,7 +123,7 @@ flowchart LR
     Suppress --> CI["CI summary + exit code"]
 ```
 
----
+<p align="center"><img src="assets/readme/divider.svg" alt="" width="100%"></p>
 
 ## Reading the Results
 
@@ -163,7 +163,7 @@ If it's a false positive, add a [suppression](#suppressing-false-positives) and 
 
 </details>
 
----
+<p align="center"><img src="assets/readme/divider.svg" alt="" width="100%"></p>
 
 ## Usage
 
@@ -216,7 +216,7 @@ If it's a false positive, add a [suppression](#suppressing-false-positives) and 
 
 Unknown module names passed to `-Modules` or `-SkipModules` produce a warning listing the valid names.
 
----
+<p align="center"><img src="assets/readme/divider.svg" alt="" width="100%"></p>
 
 ## CI / AI Agent Usage
 
@@ -255,9 +255,11 @@ if ($summary.critical -gt 0) { Write-Error "Critical findings: see $($summary.re
 
 </details>
 
----
+<p align="center"><img src="assets/readme/divider.svg" alt="" width="100%"></p>
 
 ## Modules
+
+<p align="center"><img src="assets/readme/modules.svg" alt="A sample run of .\AmIHacked.ps1 -Offline: the five modules run, the machine is compared with its pinned baseline, and the verdict is CLEAN, exit code 0. Illustration, not real output." width="640"></p>
 
 <table>
 <tr>
@@ -288,7 +290,7 @@ if ($summary.critical -gt 0) { Write-Error "Critical findings: see $($summary.re
 
 > Modules are discovered by file name: add `modules/Check-Name.ps1` with an `Invoke-NameChecks` function (see [CONTRIBUTING.md](CONTRIBUTING.md)).
 
----
+<p align="center"><img src="assets/readme/divider.svg" alt="" width="100%"></p>
 
 ## Report
 
@@ -311,7 +313,7 @@ The HTML report is a single self-contained file. Process command lines in findin
 | **Changes** | NEW badges and a New / Resolved count with `-CompareTo` |
 | **Print Support** | Clean print-optimized layout |
 
----
+<p align="center"><img src="assets/readme/divider.svg" alt="" width="100%"></p>
 
 ## Configuration
 
@@ -390,7 +392,7 @@ Suppressed findings are not printed and don't count toward the verdict. They are
 
 API keys are optional. With a VirusTotal key, a few suspicious files are looked up by hash; with an AbuseIPDB key, the external IPs this machine talks to are checked for abuse reports. Both services have free plans with daily limits.
 
----
+<p align="center"><img src="assets/readme/divider.svg" alt="" width="100%"></p>
 
 ## Privacy: What Leaves Your Machine
 
@@ -404,7 +406,7 @@ Nothing goes to third-party services by default. Without API keys (or with `-Off
 
 Reports are written locally to `reports\` (gitignored), and every report, export and baseline file is readable only by you, Administrators and SYSTEM. Because the scan runs as Administrator, keep the tool itself in a folder only administrators can change (for example `C:\Program Files\Am-I-Hacked`); an elevated scan refuses to run from files other accounts can change, unless you pass `-AllowWritableToolFolder`. Use `-Redact` before sharing a report or screenshot: it masks your computer name, username, domain, and profile paths everywhere in the output. Baseline files are the exception: they keep this machine's account names and paths so later scans can compare them, so share the baseline hash rather than the file.
 
----
+<p align="center"><img src="assets/readme/divider.svg" alt="" width="100%"></p>
 
 ## MITRE ATT&CK Coverage
 
@@ -429,7 +431,7 @@ Detection findings are tagged with technique IDs from the [MITRE ATT&CK](https:/
 
 </details>
 
----
+<p align="center"><img src="assets/readme/divider.svg" alt="" width="100%"></p>
 
 ## Requirements
 
@@ -441,7 +443,7 @@ Detection findings are tagged with technique IDs from the [MITRE ATT&CK](https:/
 | **Dependencies** | None. Only cmdlets that ship with Windows. |
 | **Internet** | Optional: VirusTotal and AbuseIPDB lookups need API keys; reverse-DNS lookups use your resolver (`-Offline` turns all of them off) |
 
----
+<p align="center"><img src="assets/readme/divider.svg" alt="" width="100%"></p>
 
 ## FAQ & Troubleshooting
 
@@ -491,7 +493,7 @@ Yes. Run it from Task Scheduler with `-CIMode -ExportJson` and check the exit co
 
 </details>
 
----
+<p align="center"><img src="assets/readme/divider.svg" alt="" width="100%"></p>
 
 ## Contributing
 
@@ -559,7 +561,7 @@ Am-I-Hacked/
 
 </details>
 
----
+<p align="center"><img src="assets/readme/divider.svg" alt="" width="100%"></p>
 
 ## Security
 
@@ -569,7 +571,7 @@ Found a vulnerability in the tool itself? Please don't open a public issue. See 
 
 This tool is for defensive security assessment only. It looks for indicators of compromise; it does not replace professional incident response or enterprise security tools.
 
----
+<p align="center"><img src="assets/readme/divider.svg" alt="" width="100%"></p>
 
 <div align="center">
 
