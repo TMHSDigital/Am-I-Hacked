@@ -3,6 +3,99 @@
     Generates a polished HTML report from scan findings.
 #>
 
+function ConvertTo-HtmlText {
+    <#
+        Encodes a value for HTML element text and for quoted attribute values (<, >, &, " and ' become entities).
+        Every value from the scan goes through this; none goes into the report's script, which is static.
+    #>
+    param([AllowNull()][object]$Value)
+    return [System.Net.WebUtility]::HtmlEncode("$Value")
+}
+
+function ConvertTo-RemediationHtml {
+    <#
+        Remediation text as HTML, with each command it contains wrapped in a click-to-copy <code> element.
+        Commands are found in the plain text and every piece is encoded afterwards, so a quote or & in a
+        command is shown (and copied) as written.
+    #>
+    param([string]$Text)
+    $psPattern = '(?:^|(?<=\s))((Remove-|Set-|Disable-|Enable-|Get-|Stop-|Start-|Update-|New-|Add-|Unregister-|Import-)[A-Za-z\-]+(?:\s+[^\r\n]*?)?)(?=\s*$|\.(?:\s|$))'
+    $sysPattern = @'
+(?:^|(?<=[\s'"]))((sfc|netsh|reg|certutil|bitsadmin|wevtutil|bcdedit|sc|icacls|takeown|dism)\s+[^\r\n.]*?)(?=\s*$|\.(?:\s|$))
+'@
+    $spans = [System.Collections.Generic.List[object]]::new()
+    foreach ($m in [regex]::Matches($Text, $psPattern)) { $spans.Add(@{ Start = $m.Groups[1].Index; End = $m.Groups[1].Index + $m.Groups[1].Length }) }
+    foreach ($m in [regex]::Matches($Text, $sysPattern.Trim())) {
+        $start = $m.Groups[1].Index; $end = $start + $m.Groups[1].Length
+        if (@($spans | Where-Object { $start -lt $_.End -and $end -gt $_.Start }).Count -eq 0) { $spans.Add(@{ Start = $start; End = $end }) }
+    }
+    $sb = [System.Text.StringBuilder]::new()
+    $pos = 0
+    foreach ($span in @($spans | Sort-Object { $_.Start })) {
+        [void]$sb.Append((ConvertTo-HtmlText $Text.Substring($pos, $span.Start - $pos)))
+        [void]$sb.Append('<code class="ps-cmd" onclick="copyCmd(this)">').Append((ConvertTo-HtmlText $Text.Substring($span.Start, $span.End - $span.Start))).Append('</code>')
+        $pos = $span.End
+    }
+    [void]$sb.Append((ConvertTo-HtmlText $Text.Substring($pos)))
+    return $sb.ToString()
+}
+
+function ConvertTo-FindingHtml {
+    <# The markup for one finding in the report. #>
+    param($Finding)
+    $sevClass = ConvertTo-HtmlText "$($Finding.Severity)".ToLowerInvariant()
+
+    $mitreHtml = ""
+    if ($Finding.MITRE -and $Finding.MITRE.Count -gt 0) {
+        $mitreHtml = "<span class='mitre-tags'>"
+        foreach ($tid in $Finding.MITRE) {
+            $urlPath = ConvertTo-HtmlText ("$tid" -replace '\.', '/')
+            $mitreHtml += "<a class='mitre-badge' href='https://attack.mitre.org/techniques/$urlPath/' target='_blank' rel='noopener'>$(ConvertTo-HtmlText $tid)</a>"
+        }
+        $mitreHtml += "</span>"
+    }
+
+    $detailsHtml = ""
+    if ($Finding.Details) {
+        $detailsHtml = @"
+                <div class="finding-details">
+                    <button class="details-toggle" onclick="toggleDetails(this)">Show Technical Details</button>
+                    <pre class="details-content" style="display:none;">$(ConvertTo-HtmlText ((ConvertTo-ExportValue $Finding.Details) | ConvertTo-Json -Depth 3))</pre>
+                </div>
+"@
+    }
+
+    $remediationHtml = ""
+    if ($Finding.Remediation) {
+        $remediationHtml = "<div class='finding-remediation'><span class='remediation-label'>Remediation:</span> $(ConvertTo-RemediationHtml $Finding.Remediation)</div>"
+    }
+
+    $ruleHtml = ""
+    if ($Finding.RuleId) {
+        $ruleHtml = "<div class='finding-rule' title='Use these in config Suppressions as rule / key'>rule <code>$(ConvertTo-HtmlText $Finding.RuleId)</code>"
+        if ($Finding.Key) { $ruleHtml += " &middot; key <code>$(ConvertTo-HtmlText $Finding.Key)</code>" }
+        $ruleHtml += "</div>"
+    }
+
+    return @"
+                <div class="finding finding-$sevClass" data-severity="$sevClass" data-search="$(ConvertTo-HtmlText ("$($Finding.Title) $($Finding.RuleId) $($Finding.Key) $($Finding.Category)").ToLowerInvariant())">
+                    <div class="finding-header">
+                        <span class="sev-indicator sev-$sevClass"></span>
+                        <span class="finding-severity">$(ConvertTo-HtmlText $Finding.Severity)</span>
+                        <span class="finding-title">$(ConvertTo-HtmlText $Finding.Title)</span>
+                        $(if ($Finding.PSObject.Properties["Change"] -and $Finding.Change -eq "New") { "<span class='change-badge'>NEW</span>" })
+                        $mitreHtml
+                    </div>
+                    <div class="finding-body">
+                        <p>$(ConvertTo-HtmlText $Finding.Description)</p>
+                        $remediationHtml
+                        $detailsHtml
+                        $ruleHtml
+                    </div>
+                </div>
+"@
+}
+
 function Generate-HtmlReport {
     param(
         [System.Collections.ArrayList]$Findings,
@@ -44,9 +137,8 @@ function Generate-HtmlReport {
     }
     $suppressedHtml = ""
     if ($SuppressedFindings.Count -gt 0) {
-        $enc = { param($v) [System.Net.WebUtility]::HtmlEncode("$v") }
         $rows = ($SuppressedFindings | ForEach-Object {
-            "<tr><td>$(& $enc $_.Severity)</td><td>$(& $enc $_.RuleId)</td><td>$(& $enc $_.Title)</td><td>$(& $enc $_.Key)</td><td>$(& $enc $_.Matched)</td><td>$(& $enc $_.Reason)</td></tr>"
+            "<tr><td>$(ConvertTo-HtmlText $_.Severity)</td><td>$(ConvertTo-HtmlText $_.RuleId)</td><td>$(ConvertTo-HtmlText $_.Title)</td><td>$(ConvertTo-HtmlText $_.Key)</td><td>$(ConvertTo-HtmlText $_.Matched)</td><td>$(ConvertTo-HtmlText $_.Reason)</td></tr>"
         }) -join "`n"
         $suppressedHtml = "<details class=`"system-info suppressed-findings`"><summary>Suppressed ($($SuppressedFindings.Count)): findings hidden by config.json</summary><table><tr><th>Severity</th><th>Rule</th><th>Title</th><th>Key</th><th>Matched by</th><th>Reason</th></tr>$rows</table></details>"
     }
@@ -54,7 +146,7 @@ function Generate-HtmlReport {
     $coverageHtml = ""
     if ($CheckErrors.Count -gt 0) {
         $items = ($CheckErrors | ForEach-Object {
-            "<li><strong>$([System.Net.WebUtility]::HtmlEncode("$($_.Check)"))</strong> ($([System.Net.WebUtility]::HtmlEncode("$($_.Module)"))): $([System.Net.WebUtility]::HtmlEncode("$($_.Reason)"))</li>"
+            "<li><strong>$(ConvertTo-HtmlText $_.Check)</strong> ($(ConvertTo-HtmlText $_.Module)): $(ConvertTo-HtmlText $_.Reason)</li>"
         }) -join "`n"
         $coverageHtml = "<div class=`"system-info scan-coverage`"><div><span class=`"label`">Scan Coverage</span><span class=`"value`">These checks could not run. Re-run as Administrator, or investigate why they failed.</span></div><ul>$items</ul></div>"
     }
@@ -71,16 +163,17 @@ function Generate-HtmlReport {
         }
     }
 
-    $findingsHtml = ""
+    # Built once with a StringBuilder: appending to a string copies everything so far for every finding
+    $findingsSb = [System.Text.StringBuilder]::new()
     foreach ($cat in $categories) {
         $catCounts = Get-SeverityCounts $cat.Group
         $catCrit = $catCounts.Critical
         $catWarn = $catCounts.Warning
         $catInfo = $catCounts.Info
 
-        $catDisplayName = [System.Net.WebUtility]::HtmlEncode($(if ($script:CategoryDisplayNames.ContainsKey($cat.Name)) { $script:CategoryDisplayNames[$cat.Name] } else { $cat.Name }))
+        $catDisplayName = ConvertTo-HtmlText $(if ($script:CategoryDisplayNames.ContainsKey($cat.Name)) { $script:CategoryDisplayNames[$cat.Name] } else { $cat.Name })
 
-        $findingsHtml += @"
+        [void]$findingsSb.Append(@"
         <div class="category-section">
             <div class="category-header" onclick="toggleCategory(this)">
                 <div class="category-title">
@@ -94,84 +187,27 @@ function Generate-HtmlReport {
                 <span class="toggle-icon">&#x25BC;</span>
             </div>
             <div class="category-body">
-"@
+"@)
 
         $sortedFindings = $cat.Group | Sort-Object @{
             Expression = { switch ($_.Severity) { "CRITICAL" { 0 } "WARNING" { 1 } "INFO" { 2 } } }
         }
 
         foreach ($finding in $sortedFindings) {
-            $sevClass = $finding.Severity.ToLowerInvariant()
-
-            $mitreHtml = ""
-            if ($finding.MITRE -and $finding.MITRE.Count -gt 0) {
-                $mitreHtml = "<span class='mitre-tags'>"
-                foreach ($tid in $finding.MITRE) {
-                    $urlPath = ($tid -replace '\.', '/')
-                    $mitreHtml += "<a class='mitre-badge' href='https://attack.mitre.org/techniques/$urlPath/' target='_blank' rel='noopener'>$tid</a>"
-                }
-                $mitreHtml += "</span>"
-            }
-
-            $detailsHtml = ""
-            if ($finding.Details) {
-                $detailsHtml = @"
-                <div class="finding-details">
-                    <button class="details-toggle" onclick="toggleDetails(this)">Show Technical Details</button>
-                    <pre class="details-content" style="display:none;">$([System.Net.WebUtility]::HtmlEncode(((ConvertTo-ExportValue $finding.Details) | ConvertTo-Json -Depth 3)))</pre>
-                </div>
-"@
-            }
-
-            $remediationHtml = ""
-            if ($finding.Remediation) {
-                $escapedRemediation = $finding.Remediation -replace '<','&lt;' -replace '>','&gt;'
-                $remediationWithCopy = $escapedRemediation -replace '(?:^|(?<=\s))((Remove-|Set-|Disable-|Enable-|Get-|Stop-|Start-|Update-|New-|Add-|Unregister-|Import-)[A-Za-z\-]+(?:\s+[^\r\n]*?)?)(?=\s*$|\.(?:\s|$))', '<code class="ps-cmd" onclick="copyCmd(this)">$1</code>'
-                $sysPattern = @'
-(?:^|(?<=[\s'"]))((sfc|netsh|reg|certutil|bitsadmin|wevtutil|bcdedit|sc|icacls|takeown|dism)\s+[^\r\n.]*?)(?=\s*$|\.(?:\s|$))
-'@
-                $remediationWithCopy = $remediationWithCopy -replace $sysPattern, '<code class="ps-cmd" onclick="copyCmd(this)">$1</code>'
-                $remediationHtml = "<div class='finding-remediation'><span class='remediation-label'>Remediation:</span> $remediationWithCopy</div>"
-            }
-
-            $escapedDescription = $finding.Description -replace '<','&lt;' -replace '>','&gt;'
-
-            $ruleHtml = ""
-            if ($finding.RuleId) {
-                $ruleHtml = "<div class='finding-rule' title='Use these in config Suppressions as rule / key'>rule <code>$([System.Net.WebUtility]::HtmlEncode($finding.RuleId))</code>"
-                if ($finding.Key) { $ruleHtml += " &middot; key <code>$([System.Net.WebUtility]::HtmlEncode($finding.Key))</code>" }
-                $ruleHtml += "</div>"
-            }
-
-            $findingsHtml += @"
-                <div class="finding finding-$sevClass" data-severity="$sevClass" data-search="$([System.Net.WebUtility]::HtmlEncode(("$($finding.Title) $($finding.RuleId) $($finding.Key) $($finding.Category)").ToLowerInvariant()))">
-                    <div class="finding-header">
-                        <span class="sev-indicator sev-$sevClass"></span>
-                        <span class="finding-severity">$($finding.Severity)</span>
-                        <span class="finding-title">$([System.Net.WebUtility]::HtmlEncode($finding.Title))</span>
-                        $(if ($finding.PSObject.Properties["Change"] -and $finding.Change -eq "New") { "<span class='change-badge'>NEW</span>" })
-                        $mitreHtml
-                    </div>
-                    <div class="finding-body">
-                        <p>$escapedDescription</p>
-                        $remediationHtml
-                        $detailsHtml
-                        $ruleHtml
-                    </div>
-                </div>
-"@
+            [void]$findingsSb.Append((ConvertTo-FindingHtml $finding))
         }
 
-        $findingsHtml += @"
+        [void]$findingsSb.Append(@"
             </div>
         </div>
-"@
+"@)
     }
+    $findingsHtml = $findingsSb.ToString()
 
     $categoryChartHtml = ""
     if ($categories.Count -gt 0) {
         $maxCatCount = ($categories | ForEach-Object { $_.Count } | Measure-Object -Maximum).Maximum
-        $chartRows = ""
+        $chartRows = [System.Text.StringBuilder]::new()
         foreach ($cat in $categories) {
             $catCountsC = Get-SeverityCounts $cat.Group
             $catCritC  = $catCountsC.Critical
@@ -179,7 +215,7 @@ function Generate-HtmlReport {
             $catInfoC  = $catCountsC.Info
             $catTotalC = $cat.Count
 
-            $catChartName = [System.Net.WebUtility]::HtmlEncode($(if ($script:CategoryDisplayNames.ContainsKey($cat.Name)) { $script:CategoryDisplayNames[$cat.Name] } else { $cat.Name }))
+            $catChartName = ConvertTo-HtmlText $(if ($script:CategoryDisplayNames.ContainsKey($cat.Name)) { $script:CategoryDisplayNames[$cat.Name] } else { $cat.Name })
 
             $critPct = if ($maxCatCount -gt 0) { [math]::Round(($catCritC / $maxCatCount) * 100, 1) } else { 0 }
             $warnPct = if ($maxCatCount -gt 0) { [math]::Round(($catWarnC / $maxCatCount) * 100, 1) } else { 0 }
@@ -189,9 +225,9 @@ function Generate-HtmlReport {
             $warnSeg = if ($catWarnC -gt 0) { "<div class='chart-bar-segment' style='width:${warnPct}%;background:var(--warning)'></div>" } else { "" }
             $infoSeg = if ($catInfoC -gt 0) { "<div class='chart-bar-segment' style='width:${infoPct}%;background:var(--info)'></div>" } else { "" }
 
-            $chartRows += "<div class='chart-row'><span class='chart-label'>$catChartName</span><div class='chart-bar-bg'>$critSeg$warnSeg$infoSeg</div><span class='chart-count'>$catTotalC</span></div>"
+            [void]$chartRows.Append("<div class='chart-row'><span class='chart-label'>$catChartName</span><div class='chart-bar-bg'>$critSeg$warnSeg$infoSeg</div><span class='chart-count'>$catTotalC</span></div>")
         }
-        $categoryChartHtml = "<div class='category-chart'>$chartRows</div>"
+        $categoryChartHtml = "<div class='category-chart'>$($chartRows.ToString())</div>"
     }
 
     $html = @"
@@ -203,6 +239,117 @@ function Generate-HtmlReport {
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
     <title>Am I Hacked? -- Security Report</title>
     <style>
+        :root { --verdict: $verdictColor; --verdict-a05: ${verdictColor}05; --verdict-a06: ${verdictColor}06; --verdict-a08: ${verdictColor}08; --verdict-a10: ${verdictColor}10; --verdict-a18: ${verdictColor}18; --verdict-a40: ${verdictColor}40; }
+$(Get-ReportStyle)
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="report-header">
+            <h1>AM I HACKED?</h1>
+            <div class="subtitle">Security Assessment Report &mdash; v$(ConvertTo-HtmlText $Version)</div>
+            <div class="header-actions">
+                <button class="header-btn" onclick="toggleTerminalMode(this)">Terminal Mode</button>
+                <button class="header-btn" onclick="expandAll()">Expand All</button>
+                <button class="header-btn" onclick="collapseAll()">Collapse All</button>
+                <button class="header-btn" onclick="window.print()">Print</button>
+            </div>
+        </div>
+
+        <div class="verdict-banner" data-verdict="${verdict}" data-critical="${critCount}" data-warning="${warnCount}" data-info="${infoCount}">
+            <div class="verdict-icon icon-${verdictIcon}">$(switch ($verdictIcon) { "check" { "&#x2713;" } "warning" { "!" } "critical" { "&#x2715;" } })</div>
+            <div class="verdict-label">${verdict}</div>
+            <div class="verdict-message">$(ConvertTo-HtmlText $verdictMessage)</div>
+        </div>
+
+        <div class="score-section">
+            <div class="score-ring-wrap">
+                <div class="score-ring-container">
+                    <svg class="score-ring" viewBox="0 0 120 120" width="110" height="110">
+                        <circle class="score-ring-bg" cx="60" cy="60" r="52"/>
+                        <circle class="score-ring-fill" cx="60" cy="60" r="52"
+                            stroke="${scoreColor}"
+                            stroke-dasharray="326.73"
+                            stroke-dashoffset="326.73"
+                            data-target="$([math]::Round(326.73 * (1 - $score / 100), 2))"/>
+                    </svg>
+                    <div class="score-value" style="color:${scoreColor}">${score}</div>
+                </div>
+                <div class="score-label">Security Score</div>
+            </div>
+        </div>
+
+        <div class="stats-grid">
+            <div class="stat-card stat-critical">
+                <div class="stat-value">${critCount}</div>
+                <div class="stat-label">Critical</div>
+            </div>
+            <div class="stat-card stat-warning">
+                <div class="stat-value">${warnCount}</div>
+                <div class="stat-label">Warnings</div>
+            </div>
+            <div class="stat-card stat-info">
+                <div class="stat-value">${infoCount}</div>
+                <div class="stat-label">Info</div>
+            </div>
+            <div class="stat-card stat-total">
+                <div class="stat-value">${totalCount}</div>
+                <div class="stat-label">Total Findings</div>
+            </div>
+            $(if ($ScanChanges) { "<div class=`"stat-card stat-changes`"><div class=`"stat-value`">$($ScanChanges.New) / $(@($ScanChanges.Resolved).Count)</div><div class=`"stat-label`">New / Resolved since last scan</div></div>" })
+            $(if ($SuppressedCount -gt 0) { "<div class=`"stat-card stat-suppressed`"><div class=`"stat-value`">$SuppressedCount</div><div class=`"stat-label`">Suppressed</div></div>" })
+        </div>
+
+        ${categoryChartHtml}
+
+        ${coverageHtml}
+
+        ${suppressedHtml}
+
+        <div class="system-info">
+            <div><span class="label">Computer</span><span class="value">$(ConvertTo-HtmlText $SystemInfo.ComputerName)</span></div>
+            <div><span class="label">User</span><span class="value">$(ConvertTo-HtmlText "$($SystemInfo.Domain)\$($SystemInfo.UserName)")</span></div>
+            <div><span class="label">OS</span><span class="value">$(ConvertTo-HtmlText $SystemInfo.OSVersion)</span></div>
+            <div><span class="label">Build</span><span class="value">$(ConvertTo-HtmlText $SystemInfo.OSBuild)</span></div>
+            <div><span class="label">Admin</span><span class="value">$(if ($SystemInfo.IsAdmin) { 'Yes' } else { 'No' })</span></div>
+            <div><span class="label">Scan Time</span><span class="value">$($SystemInfo.ScanTime.ToString('yyyy-MM-dd HH:mm:ss'))</span></div>
+            <div><span class="label">Duration</span><span class="value">$([math]::Round($Duration.TotalSeconds, 1))s</span></div>
+            <div><span class="label">PowerShell</span><span class="value">$(ConvertTo-HtmlText $SystemInfo.PSVersion)</span></div>
+        </div>
+
+        <div class="filter-bar">
+            <button class="filter-btn active" onclick="filterFindings(this, 'all')">All ($totalCount)</button>
+            <button class="filter-btn" onclick="filterFindings(this, 'critical')">Critical ($critCount)</button>
+            <button class="filter-btn" onclick="filterFindings(this, 'warning')">Warning ($warnCount)</button>
+            <button class="filter-btn" onclick="filterFindings(this, 'info')">Info ($infoCount)</button>
+            <input id="finding-search" class="filter-search" type="search" placeholder="Search title, rule ID, key..." aria-label="Search findings" oninput="applyFilters()">
+        </div>
+
+        ${findingsHtml}
+
+        <div class="report-footer">
+            <p><strong>Am I Hacked?</strong> v$(ConvertTo-HtmlText $Version) &mdash; $($SystemInfo.ScanTime.ToString('yyyy-MM-dd HH:mm:ss'))</p>
+            <p>This report is a point-in-time assessment. It does not guarantee security.</p>
+            <p style="margin-top:0.5rem;"><a href="https://github.com/TMHSDigital/Am-I-Hacked">github.com/TMHSDigital/Am-I-Hacked</a></p>
+        </div>
+    </div>
+
+    <div class="toast" id="copyToast">Copied to clipboard</div>
+
+    <script>
+$(Get-ReportScript)
+    </script>
+</body>
+</html>
+"@
+
+    Write-OutputFile -Path $OutputFile -Content $html
+    Write-Status "HTML report generated: $OutputFile"
+}
+
+function Get-ReportStyle {
+    <# The report's static CSS. The verdict colour comes from custom properties (--verdict, --verdict-aNN) set in the page. #>
+    return @'
 
         :root {
             --bg-primary: #0d0f14;
@@ -270,8 +417,8 @@ function Generate-HtmlReport {
         body.terminal-mode .category-section:hover { border-color: rgba(124,108,240,0.3); }
 
         @keyframes verdict-pulse {
-            0%, 100% { box-shadow: 0 0 20px ${verdictColor}10, 0 0 60px ${verdictColor}05; }
-            50% { box-shadow: 0 0 30px ${verdictColor}18, 0 0 80px ${verdictColor}08; }
+            0%, 100% { box-shadow: 0 0 20px var(--verdict-a10), 0 0 60px var(--verdict-a05); }
+            50% { box-shadow: 0 0 30px var(--verdict-a18), 0 0 80px var(--verdict-a08); }
         }
 
         .container {
@@ -330,7 +477,7 @@ function Generate-HtmlReport {
         /* -- Verdict Banner -- */
         .verdict-banner {
             background: var(--bg-secondary);
-            border: 1px solid ${verdictColor}40;
+            border: 1px solid var(--verdict-a40);
             border-radius: 10px;
             padding: 2.5rem 2rem;
             text-align: center;
@@ -343,7 +490,7 @@ function Generate-HtmlReport {
             content: '';
             position: absolute;
             top: -50%; left: -50%; width: 200%; height: 200%;
-            background: radial-gradient(circle, ${verdictColor}06 0%, transparent 70%);
+            background: radial-gradient(circle, var(--verdict-a06) 0%, transparent 70%);
             pointer-events: none;
         }
 
@@ -367,7 +514,7 @@ function Generate-HtmlReport {
             font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
             font-size: 1.6rem;
             font-weight: 800;
-            color: ${verdictColor};
+            color: var(--verdict);
             margin-bottom: 0.5rem;
             letter-spacing: 0.15em;
             text-transform: uppercase;
@@ -760,102 +907,12 @@ function Generate-HtmlReport {
             .mitre-badge { background: #eee !important; color: #555 !important; border-color: #ccc !important; }
             .sev-indicator { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
         }
-    </style>
-</head>
-<body>
-    <div class="container">
-        <div class="report-header">
-            <h1>AM I HACKED?</h1>
-            <div class="subtitle">Security Assessment Report &mdash; v${Version}</div>
-            <div class="header-actions">
-                <button class="header-btn" onclick="toggleTerminalMode(this)">Terminal Mode</button>
-                <button class="header-btn" onclick="expandAll()">Expand All</button>
-                <button class="header-btn" onclick="collapseAll()">Collapse All</button>
-                <button class="header-btn" onclick="window.print()">Print</button>
-            </div>
-        </div>
+'@
+}
 
-        <div class="verdict-banner" data-verdict="${verdict}" data-critical="${critCount}" data-warning="${warnCount}" data-info="${infoCount}">
-            <div class="verdict-icon icon-${verdictIcon}">$(switch ($verdictIcon) { "check" { "&#x2713;" } "warning" { "!" } "critical" { "&#x2715;" } })</div>
-            <div class="verdict-label">${verdict}</div>
-            <div class="verdict-message">${verdictMessage}</div>
-        </div>
-
-        <div class="score-section">
-            <div class="score-ring-wrap">
-                <div class="score-ring-container">
-                    <svg class="score-ring" viewBox="0 0 120 120" width="110" height="110">
-                        <circle class="score-ring-bg" cx="60" cy="60" r="52"/>
-                        <circle class="score-ring-fill" cx="60" cy="60" r="52"
-                            stroke="${scoreColor}"
-                            stroke-dasharray="326.73"
-                            stroke-dashoffset="326.73"
-                            data-target="$([math]::Round(326.73 * (1 - $score / 100), 2))"/>
-                    </svg>
-                    <div class="score-value" style="color:${scoreColor}">${score}</div>
-                </div>
-                <div class="score-label">Security Score</div>
-            </div>
-        </div>
-
-        <div class="stats-grid">
-            <div class="stat-card stat-critical">
-                <div class="stat-value">${critCount}</div>
-                <div class="stat-label">Critical</div>
-            </div>
-            <div class="stat-card stat-warning">
-                <div class="stat-value">${warnCount}</div>
-                <div class="stat-label">Warnings</div>
-            </div>
-            <div class="stat-card stat-info">
-                <div class="stat-value">${infoCount}</div>
-                <div class="stat-label">Info</div>
-            </div>
-            <div class="stat-card stat-total">
-                <div class="stat-value">${totalCount}</div>
-                <div class="stat-label">Total Findings</div>
-            </div>
-            $(if ($ScanChanges) { "<div class=`"stat-card stat-changes`"><div class=`"stat-value`">$($ScanChanges.New) / $(@($ScanChanges.Resolved).Count)</div><div class=`"stat-label`">New / Resolved since last scan</div></div>" })
-            $(if ($SuppressedCount -gt 0) { "<div class=`"stat-card stat-suppressed`"><div class=`"stat-value`">$SuppressedCount</div><div class=`"stat-label`">Suppressed</div></div>" })
-        </div>
-
-        ${categoryChartHtml}
-
-        ${coverageHtml}
-
-        ${suppressedHtml}
-
-        <div class="system-info">
-            <div><span class="label">Computer</span><span class="value">$([System.Net.WebUtility]::HtmlEncode($SystemInfo.ComputerName))</span></div>
-            <div><span class="label">User</span><span class="value">$([System.Net.WebUtility]::HtmlEncode("$($SystemInfo.Domain)\$($SystemInfo.UserName)"))</span></div>
-            <div><span class="label">OS</span><span class="value">$([System.Net.WebUtility]::HtmlEncode($SystemInfo.OSVersion))</span></div>
-            <div><span class="label">Build</span><span class="value">$($SystemInfo.OSBuild)</span></div>
-            <div><span class="label">Admin</span><span class="value">$(if ($SystemInfo.IsAdmin) { 'Yes' } else { 'No' })</span></div>
-            <div><span class="label">Scan Time</span><span class="value">$($SystemInfo.ScanTime.ToString('yyyy-MM-dd HH:mm:ss'))</span></div>
-            <div><span class="label">Duration</span><span class="value">$([math]::Round($Duration.TotalSeconds, 1))s</span></div>
-            <div><span class="label">PowerShell</span><span class="value">$($SystemInfo.PSVersion)</span></div>
-        </div>
-
-        <div class="filter-bar">
-            <button class="filter-btn active" onclick="filterFindings(this, 'all')">All ($totalCount)</button>
-            <button class="filter-btn" onclick="filterFindings(this, 'critical')">Critical ($critCount)</button>
-            <button class="filter-btn" onclick="filterFindings(this, 'warning')">Warning ($warnCount)</button>
-            <button class="filter-btn" onclick="filterFindings(this, 'info')">Info ($infoCount)</button>
-            <input id="finding-search" class="filter-search" type="search" placeholder="Search title, rule ID, key..." aria-label="Search findings" oninput="applyFilters()">
-        </div>
-
-        ${findingsHtml}
-
-        <div class="report-footer">
-            <p><strong>Am I Hacked?</strong> v${Version} &mdash; $($SystemInfo.ScanTime.ToString('yyyy-MM-dd HH:mm:ss'))</p>
-            <p>This report is a point-in-time assessment. It does not guarantee security.</p>
-            <p style="margin-top:0.5rem;"><a href="https://github.com/TMHSDigital/Am-I-Hacked">github.com/TMHSDigital/Am-I-Hacked</a></p>
-        </div>
-    </div>
-
-    <div class="toast" id="copyToast">Copied to clipboard</div>
-
-    <script>
+function Get-ReportScript {
+    <# The report's static script. It reads the page, never values interpolated from the scan. #>
+    return @'
         function toggleCategory(header) {
             header.classList.toggle('collapsed');
             const body = header.nextElementSibling;
@@ -965,13 +1022,7 @@ function Generate-HtmlReport {
                 setTimeout(() => { ring.style.strokeDashoffset = target; }, 200);
             }
         });
-    </script>
-</body>
-</html>
-"@
-
-    Write-OutputFile -Path $OutputFile -Content $html
-    Write-Status "HTML report generated: $OutputFile"
+'@
 }
 
 function Get-RuleCatalog {

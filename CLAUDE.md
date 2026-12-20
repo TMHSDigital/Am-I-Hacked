@@ -69,7 +69,7 @@ Adding a new `modules/Check-Foo.ps1` with `Invoke-FooChecks` is all that's neede
 ### Key Libraries
 
 - **`lib/Helpers.ps1`** — Console output formatting, `Add-Finding`, baseline export/compare/diff, file signature verification, trust-list lookups: code used by more than one module, the orchestrator or the report.
-- **`lib/ReportGenerator.ps1`** — Generates the self-contained HTML report. Embeds all CSS/JS inline. Includes severity filtering, MITRE ATT&CK badge links, copy-paste remediation commands, and a "Terminal Mode" theme.
+- **`lib/ReportGenerator.ps1`** — Generates the self-contained HTML report. Embeds all CSS/JS inline. Includes severity filtering, MITRE ATT&CK badge links, copy-paste remediation commands, and a "Terminal Mode" theme. Every value from the scan goes through `ConvertTo-HtmlText`; one finding is rendered by `ConvertTo-FindingHtml`, and the CSS and script are static here-strings (`Get-ReportStyle`, `Get-ReportScript`).
 
 ### Configuration (`config/config.json`)
 

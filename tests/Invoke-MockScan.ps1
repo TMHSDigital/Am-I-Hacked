@@ -497,9 +497,25 @@ try {
         -OutputFile $escReport -Duration ([timespan]::FromSeconds(1)) -Version "test" *> $null
     $escHtml = Get-Content $escReport -Raw
     Assert-True ($escHtml -notmatch '<script>x' -and $escHtml -match '&lt;script&gt;x' -and $escHtml -notmatch '<img src=x' -and $escHtml -notmatch '</pre><script>1') "Description, Remediation and Details markup is escaped in the report"
-    $copyCmds = @([regex]::Matches($escHtml, '<code class="ps-cmd"[^>]*>([^<]*)</code>') | ForEach-Object { $_.Groups[1].Value })
+    $copyCmds = @([regex]::Matches($escHtml, '<code class="ps-cmd"[^>]*>([^<]*)</code>') | ForEach-Object { [System.Net.WebUtility]::HtmlDecode($_.Groups[1].Value) })
     Assert-True ($copyCmds -contains "Disable-ScheduledTask -TaskName 'T' -TaskPath '\'" -and $copyCmds -contains "sfc /scannow" -and $copyCmds.Count -eq 2) "Copy commands cover the whole PowerShell command and stop at the sentence end" ($copyCmds -join " | ")
     Assert-True ($escHtml -match 'href=.https://attack\.mitre\.org/techniques/T1059/001/') "MITRE sub-technique IDs link to the technique page"
+    $hostile = [PSCustomObject]@{ Severity = "WARNING"; Category = "Unit"; RuleId = "AIH-UNIT-X"; Key = "k<'&`">"; Title = "T <b>'&`""; Description = "D <i>'&`""
+        Remediation = "Then remove it: Remove-Item -LiteralPath 'C:\a&b<c>.txt'"; Details = @{ P = "<'&`">" }; MITRE = @("T1059.001") }
+    $hostileHtml = ConvertTo-FindingHtml $hostile
+    $hostileCmds = @([regex]::Matches($hostileHtml, '<code class="ps-cmd"[^>]*>([^<]*)</code>') | ForEach-Object { [System.Net.WebUtility]::HtmlDecode($_.Groups[1].Value) })
+    $hostileAttr = [regex]::Match($hostileHtml, 'data-search="([^"]*)"').Groups[1].Value
+    Assert-True ($hostileHtml.Contains("T &lt;b&gt;&#39;&amp;&quot;") -and $hostileHtml.Contains("D &lt;i&gt;&#39;&amp;&quot;") -and $hostileHtml.Contains("key <code>k&lt;&#39;&amp;&quot;&gt;</code>") -and
+                 $hostileHtml -notmatch "<[bi]>" -and $hostileHtml -notmatch "<'&") "Title, description, key and details encode <, >, &, double and single quotes"
+    Assert-True ($hostileCmds.Count -eq 1 -and $hostileCmds[0] -eq "Remove-Item -LiteralPath 'C:\a&b<c>.txt'") "A copy command with quotes, & and <> is encoded in the page and copies exactly as written" ($hostileCmds -join " | ")
+    Assert-True ([System.Net.WebUtility]::HtmlDecode($hostileAttr) -eq "t <b>'&`" aih-unit-x k<'&`"> unit") "The search attribute holds the encoded, lower-cased title, rule, key and category" $hostileAttr
+    Assert-True ((ConvertTo-RemediationHtml "Run sfc /scannow. Then reg delete `"HKCU\x`" /v A /f") -eq "Run <code class=`"ps-cmd`" onclick=`"copyCmd(this)`">sfc /scannow</code>. Then <code class=`"ps-cmd`" onclick=`"copyCmd(this)`">reg delete &quot;HKCU\x&quot; /v A /f</code>") "System commands are found in the plain remediation text and then encoded"
+    $sysReport = Join-Path $testTempDir "unit_sysinfo.html"
+    Generate-HtmlReport -Findings ([System.Collections.ArrayList]::new()) -SystemInfo @{ ComputerName = "<zc>"; UserName = "<zu>"; Domain = "<zd>"; OSVersion = "<zo>"; OSBuild = "<zb>1</zb>"; PSVersion = "<zp>"; IsAdmin = $false; ScanTime = (Get-Date) } `
+        -OutputFile $sysReport -Duration ([timespan]::FromSeconds(1)) -Version "<zv>" *> $null
+    $sysHtml = Get-Content $sysReport -Raw
+    Assert-True ($sysHtml -notmatch "<z[cudobpv]>" -and $sysHtml.Contains("&lt;zb&gt;1&lt;/zb&gt;") -and $sysHtml.Contains("v&lt;zv&gt;")) "System information and the version are encoded in the report"
+    Assert-True ((Get-ReportStyle) -notmatch '\$[\w({]' -and (Get-ReportScript) -notmatch '\$[\w({]' -and (Get-ReportStyle).Contains("var(--verdict)") -and $sysHtml -match ':root \{ --verdict: #[0-9a-f]{6};') "The report's CSS and script are static; the verdict colour is a CSS custom property"
 
     Write-TestHeader "Category Names In Report"
     $catFindings = [System.Collections.ArrayList]::new()
