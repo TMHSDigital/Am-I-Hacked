@@ -103,6 +103,7 @@ try {
     }
 
     . "$repoRoot\lib\Helpers.ps1"
+    . "$repoRoot\lib\Response.ps1"
     . "$repoRoot\lib\ReportGenerator.ps1"
     # Helpers used by only one module live in that module file: load every module for the unit tests
     foreach ($moduleFile in Get-ChildItem "$repoRoot\modules" -Filter "Check-*.ps1") { . $moduleFile.FullName }
@@ -853,6 +854,26 @@ try {
     $undocumented = @($ruleCalls | Where-Object { $_ -notin $docRules })
     $staleDocs = @($docRules | Where-Object { $_ -notin $ruleCalls })
     Assert-True ($undocumented.Count -eq 0 -and $staleDocs.Count -eq 0) "docs/RULES.md lists exactly the rule IDs used in the code" "undocumented: $($undocumented -join ', '); not in code: $($staleDocs -join ', ')"
+
+    Write-TestHeader "Response Catalog"
+    $evidenceKinds = @("file", "process", "service", "task", "registry", "account", "listener", "none")
+    $responseKinds = @("RegistryValue", "FileQuarantine", "HostsEntry", "ScheduledTask", "WmiSubscription", "DefenderExclusion", "Proxy", "Account", "Service", "Guided:EndProcess", "Guided:SystemFileRepair", "Guided:General", "None")
+    $catalogKeys = @($script:ResponseRules.Keys)
+    $uncataloged = @($docRules | Where-Object { $_ -notin $catalogKeys })
+    $staleCatalog = @($catalogKeys | Where-Object { $_ -notin $docRules })
+    Assert-True ($uncataloged.Count -eq 0 -and $staleCatalog.Count -eq 0) "The response catalog has exactly the rule IDs in docs/RULES.md" "missing: $($uncataloged -join ', '); not in docs: $($staleCatalog -join ', ')"
+    $badValues = @($catalogKeys | Where-Object { $script:ResponseRules[$_].Evidence -cnotin $evidenceKinds -or $script:ResponseRules[$_].Response -cnotin $responseKinds })
+    Assert-True ($badValues.Count -eq 0) "Every catalog Evidence and Response value is an allowed kind" "bad: $($badValues -join ', ')"
+    $spot = @(
+        @("AIH-BASE-NEW-TASK", "task", "ScheduledTask"), @("AIH-FS-GHOST-TASK", "task", "Guided:General"),
+        @("AIH-PROC-SUSPICIOUS-CHAIN", "process", "Guided:EndProcess"), @("AIH-GEN-NOT-ADMIN", "none", "None"),
+        @("AIH-FS-MODIFIED-SYSTEM-EXE", "file", "Guided:SystemFileRepair"), @("AIH-NET-SYSTEM-PROXY", "registry", "Proxy"),
+        @("AIH-FS-DEFENDER-EXCLUSION-PATH", "none", "DefenderExclusion"), @("AIH-BASE-NEW-ACCOUNT", "account", "Account")
+    )
+    $spotBad = @($spot | Where-Object { $r = Get-ResponseRule -RuleId $_[0]; $r.Evidence -ne $_[1] -or $r.Response -ne $_[2] } | ForEach-Object { $_[0] })
+    Assert-True ($spotBad.Count -eq 0) "Spot-checked rules map to the evidence kind and response the design names" "wrong: $($spotBad -join ', ')"
+    $custom = Get-ResponseRule -RuleId "CUSTOM-MYMODULE-ODD-THING"
+    Assert-True ($custom.Evidence -eq "none" -and $custom.Response -eq "None") "A CUSTOM-* rule ID has no evidence and no response"
 
     Assert-True ((Get-FallbackRuleId -Category "My Module" -Title "Odd Thing: x (3)") -eq "CUSTOM-MYMODULE-ODD-THING" -and (Get-FallbackRuleId -Category "X" -Title "!!!") -eq "CUSTOM-X-FINDING") "Findings without -RuleId get a CUSTOM-<CATEGORY>-<TITLE> ID"
 

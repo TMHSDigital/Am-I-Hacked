@@ -210,6 +210,7 @@ if ($runningElevated) {
 # ── Helpers (loaded first) ───────────────────────────────────────────────────
 
 . (Join-Path $PSScriptRoot "lib\Helpers.ps1")
+. (Join-Path $PSScriptRoot "lib\Response.ps1")
 
 # ── 32-bit host on 64-bit Windows: relaunch, or every System32/registry check sees the WOW64 view ──
 
