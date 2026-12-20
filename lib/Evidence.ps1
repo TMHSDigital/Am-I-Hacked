@@ -211,49 +211,64 @@ function ConvertTo-EvidenceObject {
 }
 
 function Get-EvidenceRequest {
-    <# The cache key and collector for one finding's target, or $null when the target lacks what the evidence kind needs. #>
+    <# The cache key and arguments for one finding's target, or $null when the target lacks what the evidence kind needs. #>
     param([string]$Kind, $Target)
     $t = $Target
     switch ($Kind) {
         'file' {
             if (-not $t.Path) { return $null }
             $p = [string]$t.Path
-            return @{ Key = "file:" + $p.ToLowerInvariant(); Collect = { Get-FileEvidence -Path $p }.GetNewClosure() }
+            return @{ Key = "file:" + $p.ToLowerInvariant(); Params = @{ Path = $p } }
         }
         'process' {
             if (-not $t.ProcessId) { return $null }
             $procId = [int]$t.ProcessId
             $procPath = if ($t.Path) { [string]$t.Path } else { "" }
-            return @{ Key = "process:${procId}:" + $procPath.ToLowerInvariant(); Collect = { Get-ProcessEvidence -ProcessId $procId -ExpectedPath $procPath }.GetNewClosure() }
+            return @{ Key = "process:${procId}:" + $procPath.ToLowerInvariant(); Params = @{ ProcessId = $procId; ExpectedPath = $procPath } }
         }
         'service' {
             if (-not $t.Name) { return $null }
             $n = [string]$t.Name
-            return @{ Key = "service:" + $n.ToLowerInvariant(); Collect = { Get-ServiceEvidence -Name $n }.GetNewClosure() }
+            return @{ Key = "service:" + $n.ToLowerInvariant(); Params = @{ Name = $n } }
         }
         'task' {
             if (-not $t.TaskName) { return $null }
             $tp = [string]$t.TaskPath; $tn = [string]$t.TaskName
-            return @{ Key = "task:" + ($tp + $tn).ToLowerInvariant(); Collect = { Get-TaskEvidence -TaskPath $tp -TaskName $tn }.GetNewClosure() }
+            return @{ Key = "task:" + ($tp + $tn).ToLowerInvariant(); Params = @{ TaskPath = $tp; TaskName = $tn } }
         }
         'registry' {
             if (-not $t.Path -or $null -eq $t.Name) { return $null }
             $rp = [string]$t.Path; $rn = [string]$t.Name
-            return @{ Key = "registry:" + ($rp + "|" + $rn).ToLowerInvariant(); Collect = { Get-RegistryEvidence -Path $rp -Name $rn }.GetNewClosure() }
+            return @{ Key = "registry:" + ($rp + "|" + $rn).ToLowerInvariant(); Params = @{ Path = $rp; Name = $rn } }
         }
         'account' {
             if (-not $t.Sid) { return $null }
             $sid = [string]$t.Sid
-            return @{ Key = "account:$sid"; Collect = { Get-AccountEvidence -Sid $sid }.GetNewClosure() }
+            return @{ Key = "account:$sid"; Params = @{ Sid = $sid } }
         }
         'listener' {
             if (-not $t.ProcessId -and -not $t.Port) { return $null }
             $port = if ($t.Port) { [int]$t.Port } else { 0 }
             $lpid = if ($t.ProcessId) { [int]$t.ProcessId } else { 0 }
-            return @{ Key = "listener:${port}:$lpid"; Collect = { Get-ListenerEvidence -Port $port -ProcessId $lpid }.GetNewClosure() }
+            return @{ Key = "listener:${port}:$lpid"; Params = @{ Port = $port; ProcessId = $lpid } }
         }
     }
     return $null
+}
+
+function Get-EvidenceValue {
+    <# Dispatches a request from Get-EvidenceRequest to its collector. Plain function calls, no closures: a closure's module cannot see script-scope functions when the caller runs the script by path. #>
+    param([string]$Kind, [hashtable]$Params)
+    switch ($Kind) {
+        'file'     { return Get-FileEvidence -Path $Params.Path }
+        'process'  { return Get-ProcessEvidence -ProcessId $Params.ProcessId -ExpectedPath $Params.ExpectedPath }
+        'service'  { return Get-ServiceEvidence -Name $Params.Name }
+        'task'     { return Get-TaskEvidence -TaskPath $Params.TaskPath -TaskName $Params.TaskName }
+        'registry' { return Get-RegistryEvidence -Path $Params.Path -Name $Params.Name }
+        'account'  { return Get-AccountEvidence -Sid $Params.Sid }
+        'listener' { return Get-ListenerEvidence -Port $Params.Port -ProcessId $Params.ProcessId }
+    }
+    throw "Unknown evidence kind '$Kind'"
 }
 
 function Invoke-EvidencePass {
@@ -280,7 +295,7 @@ function Invoke-EvidencePass {
         } elseif ($clock.Elapsed.TotalSeconds -ge $TimeoutSeconds) {
             $evidence = [PSCustomObject]@{ Skipped = "time budget" }
         } else {
-            $raw = Get-CachedEvidence -Key $request.Key -Collect $request.Collect
+            $raw = Get-CachedEvidence -Key $request.Key -Collect { Get-EvidenceValue -Kind $rule.Evidence -Params $request.Params }
             $evidence = Get-RedactedValue (ConvertTo-EvidenceObject $raw)
             $redactedCache[$request.Key] = $evidence
         }
