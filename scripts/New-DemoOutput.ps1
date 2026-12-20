@@ -260,12 +260,12 @@ foreach (`$line in @(`$stdout)) { `$global:AihSegments.Add([PSCustomObject]@{ t 
 }
 
 $first = Invoke-DemoScan -Stage "first" -Name "first" -ScanArgs "-Offline -ExportJson -BaselinePath '$baselinePath' -BaselineHash $baselineHash"
-$firstJson = Get-ChildItem -LiteralPath $reportsDir -Filter "AmIHacked_*.json" | Sort-Object LastWriteTime | Select-Object -Last 1
+$firstJson = Get-ChildItem -LiteralPath $reportsDir -Filter "AmIHacked_*.json" | Where-Object { $_.Name -notlike '*.map.json' } | Sort-Object LastWriteTime | Select-Object -Last 1
 Start-Sleep -Seconds 1   # report file names carry the second they were created
 $second = Invoke-DemoScan -Stage "second" -Name "second" -ScanArgs "-CIMode -Offline -ExportJson -ExportSarif -BaselinePath '$baselinePath' -BaselineHash $baselineHash -CompareTo '$($firstJson.FullName)'"
 $secondReport = Get-ChildItem -LiteralPath $reportsDir -Filter "AmIHacked_*.html" | Sort-Object LastWriteTime | Select-Object -Last 1
 # A demo module that crashes (for example by calling a helper that is not in lib\) must not end up on the site
-foreach ($json in Get-ChildItem -LiteralPath $reportsDir -Filter "AmIHacked_*.json") {
+foreach ($json in Get-ChildItem -LiteralPath $reportsDir -Filter "AmIHacked_*.json" | Where-Object { $_.Name -notlike '*.map.json' }) {
     $errors = @(([IO.File]::ReadAllText($json.FullName) | ConvertFrom-Json).CheckErrors)
     if ($errors.Count) { throw "A demo scan had check errors; nothing was published: $($errors | ConvertTo-Json -Compress -Depth 3)" }
 }

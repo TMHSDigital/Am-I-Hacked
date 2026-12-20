@@ -664,6 +664,33 @@ function Test-FindingSuppressed {
 # Findings dropped by a suppression, kept so the report and JSON can show what was hidden and why
 $script:SuppressedFindings = [System.Collections.ArrayList]::new()
 
+# Real (unredacted) targets and identities by FindingId. They stay in memory and in the finding map; never on the finding.
+function Get-FindingHash {
+    param([string]$Text)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try { $bytes = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($Text)) } finally { $sha.Dispose() }
+    return (($bytes | ForEach-Object { $_.ToString("x2") }) -join "")
+}
+
+function Get-FindingId {
+    <# Stable ID of a finding: the first -Length (8, or 12 after a collision) hex characters of SHA-256 over RuleId, NUL and the real Key (the Title when there is no Key). #>
+    param([string]$RuleId, [string]$Key = "", [string]$Title = "", [int]$Length = 8)
+    $subject = if ($Key) { $Key } else { $Title }
+    return (Get-FindingHash ($RuleId + [string][char]0 + $subject)).Substring(0, $Length)
+}
+
+function Write-FindingMap {
+    <# Writes every finding's real identity and target to a private file. It holds unredacted values: never print or export it. #>
+    param([Parameter(Mandatory)][string]$Path)
+    $entries = @(foreach ($id in @($script:FindingIndex.Keys | Sort-Object)) {
+        $e = $script:FindingIndex[$id]
+        [ordered]@{ FindingId = $id; RuleId = $e.RuleId; Key = $e.Key; Title = $e.Title; Target = $script:FindingTargets[$id] }
+    })
+    $json = if ($entries.Count) { ConvertTo-Json -InputObject $entries -Depth 8 } else { "[]" }
+    $access = if (Test-ProcessElevated) { "Read" } else { "Full" }
+    Write-OutputFile -Path $Path -Content $json -UserAccess $access
+}
+
 function Add-Finding {
     param(
         [ValidateSet("CRITICAL","WARNING","INFO")]
@@ -676,7 +703,9 @@ function Add-Finding {
         [string[]]$MITRE = @(),
         # Stable rule ID (see docs/RULES.md) and the instance it applies to (path, account, port, ...)
         [string]$RuleId = "",
-        [string]$Key = ""
+        [string]$Key = "",
+        # Real, unredacted, structured target for fixes and investigation (kept in $script:FindingTargets, not on the finding)
+        [hashtable]$Target = $null
     )
 
     if (-not $RuleId) { $RuleId = Get-FallbackRuleId -Category $Category -Title $Title }
@@ -696,6 +725,32 @@ function Add-Finding {
         return
     }
 
+    # The ID comes from the real values; a clash with a different item moves both to 12 characters
+    if ($null -eq $script:FindingIndex)   { $script:FindingIndex = @{} }
+    if ($null -eq $script:FindingTargets) { $script:FindingTargets = @{} }
+    $realKey = $Key
+    $realTitle = $Title
+    $identity = $RuleId + [string][char]0 + $(if ($Key) { $Key } else { $Title })
+    $findingId = Get-FindingId -RuleId $RuleId -Key $Key -Title $Title
+    $longId = Get-FindingId -RuleId $RuleId -Key $Key -Title $Title -Length 12
+    $other = $script:FindingIndex[$findingId]
+    if ($script:FindingIndex[$longId] -and $script:FindingIndex[$longId].Identity -eq $identity) {
+        $findingId = $longId   # this item was already moved to 12 characters by an earlier collision
+    } elseif ($other -and $other.Identity -ne $identity) {
+        $oldId = $findingId
+        $findingId = $longId
+        $otherId = Get-FindingId -RuleId $other.RuleId -Key $other.Key -Title $other.Title -Length 12
+        $script:FindingIndex.Remove($oldId)
+        $script:FindingIndex[$otherId] = $other
+        if ($script:FindingTargets.ContainsKey($oldId)) {
+            $script:FindingTargets[$otherId] = $script:FindingTargets[$oldId]
+            $script:FindingTargets.Remove($oldId)
+        }
+        foreach ($f in @($script:Findings | Where-Object { $_.FindingId -eq $oldId })) { $f.FindingId = $otherId }
+    }
+    $script:FindingIndex[$findingId] = @{ Identity = $identity; RuleId = $RuleId; Key = $realKey; Title = $realTitle }
+    if ($Target) { $script:FindingTargets[$findingId] = $Target }
+
     $Title       = Invoke-Redact $Title
     $Description = Invoke-Redact $Description
     $Remediation = Invoke-Redact $Remediation
@@ -703,6 +758,7 @@ function Add-Finding {
     $Details     = Get-RedactedValue $Details
 
     $finding = [PSCustomObject]@{
+        FindingId   = $findingId
         RuleId      = $RuleId
         Key         = $Key
         Severity    = $Severity

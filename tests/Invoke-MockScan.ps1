@@ -1254,6 +1254,61 @@ try {
     $taskHits = @($script:Findings | ForEach-Object { "$($_.RuleId)=$($_.Key)" })
     Assert-True (($taskHits -join ",") -eq "AIH-FS-GHOST-TASK=\Ghost" -and @($script:CheckErrors | Where-Object { $_.Check -eq "Hidden scheduled tasks" }).Count -eq 1) "When Get-ScheduledTask fails, ghost tasks are still reported and the hidden-task check is recorded as not run" ("$($taskHits -join ', '); errors: $(@($script:CheckErrors | ForEach-Object Check) -join ', ')")
 
+    Write-TestHeader "Finding IDs And Map"
+    $fidKey = 'HKCU:\...\Run|updchk'
+    $fid1 = Get-FindingId -RuleId "AIH-FS-AUTORUN" -Key $fidKey -Title "t"
+    Assert-True ($fid1 -cmatch '^[0-9a-f]{8}$' -and $fid1 -eq (Get-FindingId -RuleId "AIH-FS-AUTORUN" -Key $fidKey -Title "other title") -and $fid1 -ne (Get-FindingId -RuleId "AIH-FS-AUTORUN" -Key 'HKCU:\...\Run|other' -Title "t")) "Get-FindingId is 8 lower-case hex characters, stable, and depends on the key" $fid1
+    $fidNoKey = Get-FindingId -RuleId "AIH-X" -Key "" -Title "Some Title"
+    Assert-True ($fidNoKey -eq (Get-FindingId -RuleId "AIH-X" -Key "" -Title "Some Title") -and $fidNoKey -ne (Get-FindingId -RuleId "AIH-X" -Key "" -Title "Another Title")) "Without a key the title identifies the finding"
+    $fidSha = [System.Security.Cryptography.SHA256]::Create()
+    $fidExpected = (($fidSha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes("AIH-FS-AUTORUN" + [char]0 + $fidKey)) | ForEach-Object { $_.ToString("x2") }) -join "").Substring(0, 8)
+    $fidSha.Dispose()
+    Assert-True ($fid1 -eq $fidExpected) "Get-FindingId is SHA-256 over RuleId, NUL and the key" "$fid1 vs $fidExpected"
+
+    $savedFidConfig = $script:Config
+    $script:Config = @{ Suppressions = @() }
+    $script:Findings = [System.Collections.ArrayList]::new()
+    $script:FindingTargets = @{}
+    $script:FindingIndex = @{}
+    $script:RedactMode = $true
+    $script:RedactMap = [ordered]@{ "analyst" = "REDACTED-USER" }
+    Add-Finding -Severity "WARNING" -Category "FileSystem" -RuleId "AIH-X" -Key "C:\Users\analyst\a.exe" -Title "T" -Description "d" -Target @{ Path = "C:\Users\analyst\a.exe" } *> $null
+    $script:RedactMode = $false
+    $script:RedactMap = @{}
+    $realId = Get-FindingId -RuleId "AIH-X" -Key "C:\Users\analyst\a.exe" -Title "T"
+    $fidF = $script:Findings[0]
+    Assert-True ($fidF.Key -eq "C:\Users\REDACTED-USER\a.exe" -and $fidF.FindingId -eq $realId -and -not ($fidF.PSObject.Properties.Name -contains "Target")) "A masked finding keeps a masked key, an ID from the real key, and no Target property" "$($fidF.Key) $($fidF.FindingId)"
+    Assert-True ($script:FindingTargets[$realId].Path -eq "C:\Users\analyst\a.exe") "The real target is kept in FindingTargets by FindingId"
+
+    # A forced collision: both inputs hash to the same first 8 characters
+    function Get-FindingHash { param([string]$Text) if ($Text -like "*collide-A*") { "deadbeef" + ("a" * 56) } elseif ($Text -like "*collide-B*") { "deadbeef" + ("b" * 56) } else { "0123abcd" + ("c" * 56) } }
+    $script:Findings = [System.Collections.ArrayList]::new()
+    $script:FindingTargets = @{}
+    $script:FindingIndex = @{}
+    Add-Finding -Severity "INFO" -Category "C" -RuleId "AIH-X" -Key "collide-A" -Title "A" -Description "d" -Target @{ N = "A" } *> $null
+    Add-Finding -Severity "INFO" -Category "C" -RuleId "AIH-X" -Key "collide-B" -Title "B" -Description "d" -Target @{ N = "B" } *> $null
+    $cIds = @($script:Findings | ForEach-Object { $_.FindingId })
+    Assert-True ($cIds.Count -eq 2 -and $cIds[0] -eq "deadbeef" + "aaaa" -and $cIds[1] -eq "deadbeef" + "bbbb") "Two findings that share 8 characters both get 12-character IDs" ($cIds -join ", ")
+    Assert-True ($script:FindingTargets["deadbeefaaaa"].N -eq "A" -and $script:FindingTargets["deadbeefbbbb"].N -eq "B" -and $script:FindingTargets.Count -eq 2 -and $script:FindingIndex.Count -eq 2) "Targets follow the extended IDs" ($script:FindingTargets.Keys -join ", ")
+    Add-Finding -Severity "INFO" -Category "C" -RuleId "AIH-X" -Key "collide-A" -Title "A" -Description "d" *> $null
+    Assert-True ($script:FindingIndex.Count -eq 2) "The same item reported again does not count as a collision"
+    Remove-Item Function:\Get-FindingHash
+    . "$repoRoot\lib\Helpers.ps1"
+
+    $mapTest = Join-Path $testTempDir "unit_findings.map.json"
+    $script:FindingTargets = @{}
+    $script:FindingIndex = @{}
+    $script:Findings = [System.Collections.ArrayList]::new()
+    Add-Finding -Severity "INFO" -Category "C" -RuleId "AIH-X" -Key "C:\Users\analyst\b.exe" -Title "T2" -Description "d" -Target @{ Path = "C:\Users\analyst\b.exe" } *> $null
+    Write-FindingMap -Path $mapTest
+    $mapBytes = [System.IO.File]::ReadAllBytes($mapTest)
+    $mapObj = @([System.Text.Encoding]::UTF8.GetString($mapBytes) | ConvertFrom-Json)
+    Assert-True ($mapObj.Count -eq 1 -and $mapObj[0].Key -eq "C:\Users\analyst\b.exe" -and $mapObj[0].Title -eq "T2" -and $mapObj[0].Target.Path -eq "C:\Users\analyst\b.exe" -and $mapObj[0].FindingId -eq $script:Findings[0].FindingId -and -not ($mapBytes[0] -eq 0xEF)) "Write-FindingMap writes UTF-8 without BOM with the real key, title and target"
+    $script:Findings = $null
+    $script:FindingTargets = @{}
+    $script:FindingIndex = @{}
+    $script:Config = $savedFidConfig
+
     Write-TestHeader "Known Updater Tasks"
     $script:MockTasks = @(
         [PSCustomObject]@{ TaskName = "discord"; TaskPath = "\"; State = "Ready"; Principal = [PSCustomObject]@{ UserId = "u" }; Actions = @([PSCustomObject]@{ Execute = "C:\Users\u\AppData\Local\Discord\Update.exe"; Arguments = "--processStart Discord.exe" }) }
@@ -1714,7 +1769,7 @@ try {
 
     # ── Validate JSON output ────────────────────────────────────────────────────
 
-    $jsonFiles = Get-ChildItem $outputDir -Filter "*.json" -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne "baseline_latest.json" }
+    $jsonFiles = Get-ChildItem $outputDir -Filter "*.json" -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne "baseline_latest.json" -and $_.Name -notlike "*.map.json" }
     if (-not $jsonFiles) {
         Write-Host "`n  [FATAL] No JSON output found. Cannot validate." -ForegroundColor Red
         $script:TestsFailed++
@@ -1748,6 +1803,20 @@ try {
 
         $placeholderFindings = @($findings | Where-Object { $_.Title -match '^Defender Exclusion \(\w+\): N/A:' })
         Assert-True ($placeholderFindings.Count -eq 0) "No Defender Exclusion finding from the non-admin placeholder" "$($placeholderFindings.Count) found"
+
+        Write-TestHeader "Finding Map (scan)"
+        $mapFiles = @(Get-ChildItem $outputDir -Filter "*_findings.map.json" -ErrorAction SilentlyContinue)
+        Assert-True ($mapFiles.Count -ge 1) "A scan writes AmIHacked_<timestamp>_findings.map.json next to the report"
+        if ($mapFiles.Count -ge 1) {
+            $mapScan = @([System.IO.File]::ReadAllText($mapFiles[0].FullName) | ConvertFrom-Json)
+            $mapKeys = @($mapScan | Where-Object { $_.Key -like "*$testRunKeyName*" })
+            Assert-True ($mapKeys.Count -ge 1 -and @($mapScan | Where-Object { -not $_.FindingId -or -not $_.RuleId }).Count -eq 0) "The finding map lists every finding with its ID and rule, and holds real keys" "$($mapScan.Count) entries"
+            Assert-True (@($findings | Where-Object { $_.FindingId -notmatch '^[0-9a-f]{8}([0-9a-f]{4})?$' }).Count -eq 0) "Every exported finding carries a FindingId"
+            Assert-True (@($findings | Where-Object { $_.PSObject.Properties.Name -contains "Target" }).Count -eq 0) "No exported finding has a Target property"
+            $byId = @{}; foreach ($f in $findings) { $byId[$f.FindingId] = $f }
+            $leaked = @($mapScan | Where-Object { $byId.ContainsKey($_.FindingId) -and $_.Key -and $byId[$_.FindingId].Key -ne $_.Key -and $jsonRaw.Contains($_.Key) })
+            Assert-True ($leaked.Count -eq 0) "The JSON export does not contain a real key from the map where redaction changed it" "$($leaked.Count) leaked"
+        }
 
         # Category coverage: each active module should produce at least one finding
         Write-TestHeader "Module Coverage"
@@ -1956,7 +2025,7 @@ try {
                 $abuseProbe.Calls = 0; $abuseProbe.Status = $case.Status
                 Get-ChildItem $abuseDir -Filter "*.json" | Remove-Item -Force
                 & "$repoRoot\AmIHacked.ps1" -AllowWritableToolFolder -OutputPath $abuseDir -ConfigPath $abuseCfg -CIMode -ExportJson -Modules Network -SkipModules Baseline *>&1 | Out-Null
-                $aj = Get-ChildItem $abuseDir -Filter "AmIHacked_*.json" | Select-Object -First 1
+                $aj = Get-ChildItem $abuseDir -Filter "AmIHacked_*.json" | Where-Object { $_.Name -notlike '*.map.json' } | Select-Object -First 1
                 $af = if ($aj) { @((Get-Content $aj.FullName -Raw | ConvertFrom-Json).Findings | Where-Object { $_.RuleId -eq "AIH-NET-INTEL-LOOKUP-FAILED" }) } else { @() }
                 $abuseResults[$case.Name] = ($abuseProbe.Calls -eq $case.Expect -and @($af).Count -eq 1)
                 if (-not $abuseResults[$case.Name]) { Write-Host "    $($case.Name): $($abuseProbe.Calls) calls, $(@($af).Count) failure findings" }
@@ -1981,7 +2050,7 @@ try {
                 $ptrProbe.Fwd = $fwd
                 Get-ChildItem $ptrDir -Filter "*.json" | Remove-Item -Force
                 & "$repoRoot\AmIHacked.ps1" -ConfigPath $testConfigPath -AllowWritableToolFolder -OutputPath $ptrDir -CIMode -ExportJson -Modules Network -SkipModules Baseline *>&1 | Out-Null
-                $pj = Get-ChildItem $ptrDir -Filter "AmIHacked_*.json" | Select-Object -First 1
+                $pj = Get-ChildItem $ptrDir -Filter "AmIHacked_*.json" | Where-Object { $_.Name -notlike '*.map.json' } | Select-Object -First 1
                 $ptrSev[$fwd] = if ($pj) { @((Get-Content $pj.FullName -Raw | ConvertFrom-Json).Findings | Where-Object { $_.RuleId -eq "AIH-NET-HIGH-CONNECTION-COUNT" } | ForEach-Object Severity) -join "," } else { "" }
             }
         } finally {
@@ -2009,7 +2078,7 @@ try {
         New-Item -ItemType Directory -Path $bdir -Force | Out-Null
         & "$repoRoot\AmIHacked.ps1" -ConfigPath $testConfigPath -AllowWritableToolFolder -OutputPath $bdir -Offline -CIMode -CreateBaseline -SkipModules Processes,Network,Accounts,FileSystem,DefenseEvasion,Baseline *>&1 | Out-Null
         & "$repoRoot\AmIHacked.ps1" -ConfigPath $testConfigPath -AllowWritableToolFolder -OutputPath $bdir -Offline -CIMode -ExportJson -SkipModules Processes,Network,Accounts,FileSystem,DefenseEvasion *>&1 | Out-Null
-        $bJson = Get-ChildItem $bdir -Filter "AmIHacked_*.json" | Select-Object -First 1
+        $bJson = Get-ChildItem $bdir -Filter "AmIHacked_*.json" | Where-Object { $_.Name -notlike '*.map.json' } | Select-Object -First 1
         $bFindings = if ($bJson) { @((Get-Content $bJson.FullName -Raw | ConvertFrom-Json).Findings) } else { @() }
         Assert-True ((Test-Path (Join-Path $bdir "baseline_latest.json")) -and $bJson -and @($bFindings | Where-Object { $_.RuleId -eq "AIH-GEN-NO-BASELINE" }).Count -eq 0) "A baseline created with -OutputPath is auto-compared by later scans with the same -OutputPath"
 
@@ -2021,7 +2090,7 @@ try {
         $pinExit = $LASTEXITCODE
         $pinSummary = $null
         try { $pinSummary = (($pinOut -join "`n") -split "---AMIHACKED-SUMMARY-JSON---")[-1].Trim() | ConvertFrom-Json } catch {}
-        $pinJson = Get-ChildItem $pinDir -Filter "AmIHacked_*.json" | Select-Object -First 1
+        $pinJson = Get-ChildItem $pinDir -Filter "AmIHacked_*.json" | Where-Object { $_.Name -notlike '*.map.json' } | Select-Object -First 1
         $pinFindings = if ($pinJson) { @((Get-Content $pinJson.FullName -Raw | ConvertFrom-Json).Findings) } else { @() }
         $pinWarn = @($pinFindings | Where-Object { $_.RuleId -eq "AIH-GEN-BASELINE-NOT-FOUND" -and $_.Severity -eq "WARNING" })
         Assert-True ($pinExit -eq 3 -and $pinSummary.verdict -eq "INCOMPLETE" -and @($pinSummary.checkErrors) -contains "Baseline/Pinned baseline" -and $pinWarn.Count -eq 1 -and @($pinFindings | Where-Object { $_.RuleId -eq "AIH-GEN-NO-BASELINE" }).Count -eq 0) "A -BaselineHash scan whose baseline is missing raises a WARNING and ends INCOMPLETE" "exit=$pinExit verdict=$($pinSummary.verdict) errors=$(@($pinSummary.checkErrors) -join ',') warn=$($pinWarn.Count)"
@@ -2030,7 +2099,7 @@ try {
         $noPinOut = & "$repoRoot\AmIHacked.ps1" -ConfigPath $testConfigPath -AllowWritableToolFolder -OutputPath $noPinDir -Offline -CIMode -ExportJson -SkipModules Processes,Network,Accounts,FileSystem,DefenseEvasion *>&1
         $noPinSummary = $null
         try { $noPinSummary = (($noPinOut -join "`n") -split "---AMIHACKED-SUMMARY-JSON---")[-1].Trim() | ConvertFrom-Json } catch {}
-        $noPinJson = Get-ChildItem $noPinDir -Filter "AmIHacked_*.json" | Select-Object -First 1
+        $noPinJson = Get-ChildItem $noPinDir -Filter "AmIHacked_*.json" | Where-Object { $_.Name -notlike '*.map.json' } | Select-Object -First 1
         $noPinFindings = if ($noPinJson) { @((Get-Content $noPinJson.FullName -Raw | ConvertFrom-Json).Findings) } else { @() }
         Assert-True (@($noPinSummary.checkErrors) -notcontains "Baseline/Pinned baseline" -and @($noPinFindings | Where-Object { $_.RuleId -eq "AIH-GEN-NO-BASELINE" -and $_.Severity -eq "INFO" }).Count -eq 1 -and @($noPinFindings | Where-Object { $_.RuleId -eq "AIH-GEN-BASELINE-NOT-FOUND" }).Count -eq 0) "Without -BaselineHash a missing baseline is still only an INFO" "errors=$(@($noPinSummary.checkErrors) -join ',')"
 
@@ -2135,7 +2204,7 @@ try {
         New-Item -ItemType Directory -Path $bpOutputDir -Force | Out-Null
         & "$repoRoot\AmIHacked.ps1" -ConfigPath $testConfigPath -AllowWritableToolFolder -OutputPath $bpOutputDir -Offline -CIMode -ExportJson -BaselinePath (Join-Path $testTempDir "missing.json") `
             -SkipModules Processes,Network,Accounts,FileSystem,DefenseEvasion *>&1 | Out-Null
-        $bpJson = Get-ChildItem $bpOutputDir -Filter "AmIHacked_*.json" | Select-Object -First 1
+        $bpJson = Get-ChildItem $bpOutputDir -Filter "AmIHacked_*.json" | Where-Object { $_.Name -notlike '*.map.json' } | Select-Object -First 1
         $bpFindings = if ($bpJson) { (Get-Content $bpJson.FullName -Raw | ConvertFrom-Json).Findings } else { @() }
         Assert-True (@($bpFindings | Where-Object { $_.Title -eq "Baseline File Not Found" }).Count -eq 1) "A -BaselinePath that does not exist is reported"
 
@@ -2158,7 +2227,7 @@ try {
             $ovExit = $LASTEXITCODE
             $ovSummary = $null
             try { $ovSummary = ((@($ovOut | ForEach-Object { "$_" }) -join "`n") -split "---AMIHACKED-SUMMARY-JSON---")[-1].Trim() | ConvertFrom-Json } catch {}
-            $ovJson = Get-ChildItem $wfDir -Filter "AmIHacked_*.json" | Select-Object -First 1
+            $ovJson = Get-ChildItem $wfDir -Filter "AmIHacked_*.json" | Where-Object { $_.Name -notlike '*.map.json' } | Select-Object -First 1
             # @() around the whole if: assigning an if unrolls a one-item array, and a lone PSCustomObject has no Count on 5.1
             $ovFinding = @(if ($ovJson) { (Get-Content $ovJson.FullName -Raw | ConvertFrom-Json).Findings | Where-Object { $_.RuleId -eq "AIH-GEN-TOOL-FOLDER-WRITABLE" } })
             Assert-True ($ovExit -eq 3 -and $ovSummary.verdict -eq "INCOMPLETE" -and @($ovSummary.checkErrors) -contains "General/Tool folder" -and $ovFinding.Count -eq 1) "With -AllowWritableToolFolder the scan runs, reports the writable files and ends INCOMPLETE" "exit=$ovExit verdict=$($ovSummary.verdict) findings=$($ovFinding.Count)"

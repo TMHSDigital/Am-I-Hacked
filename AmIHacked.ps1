@@ -101,6 +101,8 @@ $ErrorActionPreference = "Continue"
 if ($VerboseOutput) { $VerbosePreference = "Continue" }
 $script:StartTime = Get-Date
 $script:Findings = [System.Collections.ArrayList]::new()
+$script:FindingTargets = @{}   # FindingId -> real target (finding map only)
+$script:FindingIndex = @{}     # FindingId -> real RuleId, Key and Title (finding map only)
 $script:SystemInfo = @{}
 $script:Config = @{}
 $script:OfflineMode = $Offline.IsPresent
@@ -520,6 +522,13 @@ try {
     $reportWritten = $true
 } catch {
     Add-CheckError -Module "Output" -Check "HTML report" -Reason "$_"
+}
+
+# The finding map holds real (unredacted) keys and targets: private permissions, never printed or exported
+try {
+    Write-FindingMap -Path (Join-Path $OutputPath "AmIHacked_$($timestamp)_findings.map.json")
+} catch {
+    Add-CheckError -Module "Output" -Check "Finding map" -Reason "$_"
 }
 
 Write-SectionEnd
