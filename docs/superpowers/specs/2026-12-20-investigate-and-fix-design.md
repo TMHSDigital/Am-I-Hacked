@@ -1,6 +1,6 @@
 # Investigate and fix findings: design
 
-Status: draft for approval. No code has been written for this yet.
+Status: approved by the owner on 2026-12-20. Implementation plan: `docs/superpowers/plans/2026-12-20-investigate-and-fix.md`.
 
 ## Why
 
