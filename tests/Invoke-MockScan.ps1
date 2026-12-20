@@ -485,8 +485,11 @@ try {
     } else {
         Write-Host "  [SKIP] Denial of edit/delete/rename is checked in a session without elevation" -ForegroundColor Yellow
     }
-    # Give the user full access back so the test folder can be cleaned up
-    Set-PrivateAcl $hBase; Set-PrivateAcl $hDir; Set-PrivateAcl $hRoot
+    # Give the user's access back and remove the folder. icacls, because Set-Acl (and so Set-PrivateAcl) fails on the
+    # read-only baseline without elevation; the owner can always rewrite the DACL this way.
+    icacls $hRoot /reset /T /Q | Out-Null
+    Remove-Item -LiteralPath $hRoot -Recurse -Force -ErrorAction SilentlyContinue
+    Assert-True (-not (Test-Path -LiteralPath $hRoot)) "The hardened test folder can be given back to the user and removed"
 
     Write-TestHeader "Report Escaping And Copy Commands"
     $escFindings = [System.Collections.ArrayList]::new()
