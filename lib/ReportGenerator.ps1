@@ -20,13 +20,16 @@ function ConvertTo-RemediationHtml {
     #>
     param([string]$Text)
     $psPattern = '(?:^|(?<=\s))((Remove-|Set-|Disable-|Enable-|Get-|Stop-|Start-|Update-|New-|Add-|Unregister-|Import-)[A-Za-z\-]+(?:\s+[^\r\n]*?)?)(?=\s*$|\.(?:\s|$))'
+    $sysTools = 'sfc|netsh|reg|certutil|bitsadmin|wevtutil|bcdedit|sc|icacls|takeown|dism'
+    # A system command in quotes ends at its closing quote; one without quotes ends at the end of the sentence
+    $quotedSysPattern = "(?<=(['`"]))((?:$sysTools)\s+[^\r\n'`"]*?)(?=\1)"
     $sysPattern = @'
 (?:^|(?<=[\s'"]))((sfc|netsh|reg|certutil|bitsadmin|wevtutil|bcdedit|sc|icacls|takeown|dism)\s+[^\r\n.]*?)(?=\s*$|\.(?:\s|$))
 '@
     $spans = [System.Collections.Generic.List[object]]::new()
     foreach ($m in [regex]::Matches($Text, $psPattern)) { $spans.Add(@{ Start = $m.Groups[1].Index; End = $m.Groups[1].Index + $m.Groups[1].Length }) }
-    foreach ($m in [regex]::Matches($Text, $sysPattern.Trim())) {
-        $start = $m.Groups[1].Index; $end = $start + $m.Groups[1].Length
+    foreach ($m in @([regex]::Matches($Text, $quotedSysPattern) | ForEach-Object { $_.Groups[2] }) + @([regex]::Matches($Text, $sysPattern.Trim()) | ForEach-Object { $_.Groups[1] })) {
+        $start = $m.Index; $end = $start + $m.Length
         if (@($spans | Where-Object { $start -lt $_.End -and $end -gt $_.Start }).Count -eq 0) { $spans.Add(@{ Start = $start; End = $end }) }
     }
     $sb = [System.Text.StringBuilder]::new()
