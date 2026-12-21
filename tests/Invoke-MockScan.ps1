@@ -876,6 +876,37 @@ try {
     $custom = Get-ResponseRule -RuleId "CUSTOM-MYMODULE-ODD-THING"
     Assert-True ($custom.Evidence -eq "none" -and $custom.Response -eq "None") "A CUSTOM-* rule ID has no evidence and no response"
 
+    Write-TestHeader "Guided Responses"
+    $chainFinding = [PSCustomObject]@{ FindingId = "t5chain01"; RuleId = "AIH-PROC-SUSPICIOUS-CHAIN"; Key = "7312"; Title = "Suspicious chain"; Remediation = "End the process and investigate its parent." }
+    $chainResp = Get-FindingResponse -Finding $chainFinding -Target @{ ProcessId = 7312; Path = "C:\Fixture\tool.exe" }
+    Assert-True ($chainResp.Kind -eq "guided") "A process finding gets a guided response"
+    Assert-True (@($chainResp.Commands) -contains "Stop-Process -Id 7312") "The guided process response offers Stop-Process -Id 7312"
+    Assert-True ($chainResp.Impact -eq "normal" -and @($chainResp.Undo).Count -eq 0 -and @($chainResp.Steps).Count -ge 3) "The guided process response has steps, no undo and normal impact"
+    $chainNoTarget = Get-FindingResponse -Finding $chainFinding -Target $null
+    Assert-True ($chainNoTarget.Kind -eq "guided" -and @($chainNoTarget.Commands).Count -eq 0 -and (@($chainNoTarget.Steps) -contains $chainFinding.Remediation)) "A process finding without a target gets its remediation as steps and no commands"
+    $adminFinding = [PSCustomObject]@{ FindingId = "t5admin01"; RuleId = "AIH-GEN-NOT-ADMIN"; Key = ""; Title = "Not admin"; Remediation = "Run as administrator." }
+    $adminResp = Get-FindingResponse -Finding $adminFinding -Target $null
+    Assert-True ($adminResp.Kind -eq "none" -and @($adminResp.Commands).Count -eq 0) "A rule with no response gets Kind none"
+    $sysFinding = [PSCustomObject]@{ FindingId = "t5sys0001"; RuleId = "AIH-FS-MODIFIED-SYSTEM-EXE"; Key = "x"; Title = "Modified"; Remediation = "Repair it." }
+    $sysResp = Get-FindingResponse -Finding $sysFinding -Target @{ Path = "C:\Fixture\x.exe" }
+    Assert-True ($sysResp.Kind -eq "guided" -and @($sysResp.Commands) -contains "DISM /Online /Cleanup-Image /RestoreHealth" -and @($sysResp.Commands) -contains "sfc /scannow") "System file findings get the DISM and sfc repair commands"
+    $genFinding = [PSCustomObject]@{ FindingId = "t5gen0001"; RuleId = "AIH-NET-FIREWALL-DISABLED"; Key = ""; Title = "Firewall"; Remediation = "Turn the firewall on." }
+    $genResp = Get-FindingResponse -Finding $genFinding -Target $null
+    Assert-True ($genResp.Kind -eq "guided" -and @($genResp.Steps) -contains "Turn the firewall on." -and @($genResp.Commands).Count -eq 0) "A general guided response uses the remediation and has no commands"
+    $actionFinding = [PSCustomObject]@{ FindingId = "t5act0001"; RuleId = "AIH-BASE-NEW-TASK"; Key = "k"; Title = "Task"; Remediation = "Disable the task." }
+    $actionResp = Get-FindingResponse -Finding $actionFinding -Target @{ TaskName = "Fixture" }
+    Assert-True ($actionResp.Kind -eq "guided" -and @($actionResp.Steps) -contains "Disable the task.") "A rule with an action type whose functions do not exist yet falls back to guided"
+    $script:RedactMode = $true
+    $savedRedactMap = $script:RedactMap
+    $script:RedactMap = @{ "fixtureuser" = "[USER]" }
+    $redResp = Get-FindingResponse -Finding $chainFinding -Target @{ ProcessId = 7312; Path = "C:\Users\fixtureuser\tool.exe" }
+    $script:RedactMode = $false
+    $script:RedactMap = $savedRedactMap
+    Assert-True (@($redResp.Commands) -contains "Stop-Process -Id 7312") "Commands pass through redaction without losing the process id"
+    $literalSource = "C:\Users\O'Brien\" + [string][char]0x00DC + "n" + [string][char]0x00EF + " c" + [string][char]0x00F6 + "d" + [string][char]0x00E9 + "\x.exe"
+    $roundTrip = Invoke-Expression (ConvertTo-PSLiteral $literalSource)
+    Assert-True ($roundTrip -ceq $literalSource) "ConvertTo-PSLiteral output evaluates back to the original string"
+
     Write-TestHeader "Light Evidence"
     $evFile = Join-Path $testTempDir "quarterly_report_draft.txt"
     Set-Content -LiteralPath $evFile -Value "quarterly report draft" -Encoding ASCII

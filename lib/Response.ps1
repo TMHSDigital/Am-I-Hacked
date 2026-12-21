@@ -159,3 +159,73 @@ function Get-ResponseRule {
     if ($script:ResponseRules.ContainsKey($RuleId)) { return $script:ResponseRules[$RuleId] }
     return @{ Evidence = 'none'; Response = 'None' }
 }
+
+function Test-ResponseFunction {
+    param([Parameter(Mandatory)][string]$Name)
+    # The function drive is instant; Get-Command searches modules for a name that is not defined
+    return [bool](Test-Path -LiteralPath "Function:\$Name")
+}
+
+function Get-FindingResponse {
+    <#
+        The response for one finding: Kind 'fix' (an action type with a target), 'guided' (steps and optional
+        commands the user runs) or 'none'. Commands are built from the real target, then redacted.
+        An action type whose functions are not defined yet, or a finding without a target, falls back to guided.
+    #>
+    param(
+        [Parameter(Mandatory)]$Finding,
+        $Target
+    )
+    $rule = Get-ResponseRule -RuleId $Finding.RuleId
+    $kind = [string]$rule.Response
+    $remediation = @(if ($Finding.Remediation) { [string]$Finding.Remediation })
+    $steps = @()
+    $commands = @()
+    $undo = @()
+    $impact = 'normal'
+    $result = 'guided'
+
+    switch -Regex ($kind) {
+        '^None$' { $result = 'none' }
+        '^Guided:EndProcess$' {
+            $processId = if ($Target -and $null -ne $Target.ProcessId) { [int]$Target.ProcessId } else { $null }
+            if ($null -ne $processId) {
+                $steps = @(
+                    'Check the evidence for this process (path, signature, parent and network use) before you stop it.',
+                    "Stop the process: Stop-Process -Id $processId",
+                    'Rescan to confirm it does not come back; if it does, find what starts it.'
+                )
+                $commands = @("Stop-Process -Id $processId")
+            } else { $steps = $remediation }
+        }
+        '^Guided:SystemFileRepair$' {
+            $steps = @(
+                'Repair the component store, then check the system files (run both in an elevated prompt).',
+                'Rescan to confirm the file is restored.'
+            )
+            $commands = @('DISM /Online /Cleanup-Image /RestoreHealth', 'sfc /scannow')
+        }
+        '^Guided:General$' { $steps = $remediation }
+        default {
+            # An action type: needs a target and all of its functions
+            $needed = @("Get-${kind}FixDescription", "Get-${kind}FixCommand", "Get-${kind}UndoCommand", "Get-${kind}FixState")
+            $missing = @($needed | Where-Object { -not (Test-ResponseFunction -Name $_) })
+            if ($Target -and $missing.Count -eq 0) {
+                $result = 'fix'
+                $steps = @(& "Get-${kind}FixDescription" -Target $Target)
+                $commands = @(& "Get-${kind}FixCommand" -Target $Target)
+                $prior = & "Get-${kind}FixState" -Target $Target
+                $undo = @(& "Get-${kind}UndoCommand" -Target $Target -Prior $prior)
+                if ($kind -in @('Account', 'Service')) { $impact = 'higher' }
+            } else { $steps = $remediation }
+        }
+    }
+
+    return [ordered]@{
+        Kind     = $result
+        Steps    = [string[]]@($steps | Where-Object { $_ } | ForEach-Object { Invoke-Redact ([string]$_) })
+        Commands = [string[]]@($commands | Where-Object { $_ } | ForEach-Object { Invoke-Redact ([string]$_) })
+        Undo     = [string[]]@($undo | Where-Object { $_ } | ForEach-Object { Invoke-Redact ([string]$_) })
+        Impact   = $impact
+    }
+}

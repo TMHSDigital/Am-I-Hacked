@@ -500,6 +500,19 @@ if (-not $NoEvidence) {
     }
 }
 
+# ── Responses (guided steps, and fixes once an action type exists) ───────────
+
+foreach ($finding in @($script:Findings)) {
+    $responseTarget = if ($finding.FindingId) { $script:FindingTargets[$finding.FindingId] } else { $null }
+    try {
+        $response = Get-FindingResponse -Finding $finding -Target $responseTarget
+    } catch {
+        Write-Verbose "No response for $($finding.RuleId): $($_.Exception.Message)"
+        $response = $null
+    }
+    Add-Member -InputObject $finding -NotePropertyName Response -NotePropertyValue $response -Force
+}
+
 # ── Generate Report ──────────────────────────────────────────────────────────
 
 Write-SectionEnd
@@ -560,10 +573,7 @@ if ($ExportJson) {
         Version     = $script:Version
         Verdict     = (Get-ScanVerdict -Critical $exportCounts.Critical -Warning $exportCounts.Warning -CheckErrorCount $script:CheckErrors.Count).Verdict
         SystemInfo  = $script:SystemInfo
-        Findings    = @($script:Findings | ForEach-Object {
-            # Response is added by a later step; export it as null when a finding has none
-            if ($_.PSObject.Properties['Response']) { $_ } else { $_ | Add-Member -NotePropertyName Response -NotePropertyValue $null -PassThru -Force }
-        })
+        Findings    = @($script:Findings)
         CheckErrors = @($script:CheckErrors)
         SuppressedFindings = @($script:SuppressedFindings)
         Resolved    = if ($scanChanges) { @($scanChanges.Resolved) } else { $null }
